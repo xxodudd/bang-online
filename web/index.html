@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="ko">
 <head>
   <meta charset="utf-8" />
   <title>Bang Online</title>
@@ -9,8 +9,9 @@
 <body>
   <header id="lobbyPanel" class="lobby-screen">
     <div class="lobby-card">
-     <h1 class="bang-logo">BANG!</h1>
+      <h1 class="bang-logo">BANG!</h1>
 
+      <label for="nick">닉네임</label>
       <input
         id="nick"
         name="bang-player-nickname"
@@ -21,7 +22,8 @@
         spellcheck="false"
       />
 
-      <input id="roomCode" class="lobby-input" placeholder="방 코드" />
+      <label for="roomCode">방 코드</label>
+      <input id="roomCode" class="lobby-input" placeholder="방 코드를 입력하세요" />
       <button id="btnJoin" class="primary">방 참가</button>
       <button id="btnCreate">방 만들기</button>
     </div>

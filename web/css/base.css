@@ -181,42 +181,92 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
 }
 
 .lobby-screen{
-  min-height: calc(100vh - 40px);
+  box-sizing:border-box;
+  min-height:100vh;
+  min-height:100svh;
+  margin:-20px -12px;
+  padding:32px 16px;
   display:flex;
   justify-content:center;
   align-items:center;
+  background:
+    radial-gradient(ellipse at 50% 36%, transparent 15%, #241004a8 100%),
+    repeating-linear-gradient(90deg, #3d1b064d 0 2px, transparent 3px 124px, #ffda9633 125px 127px),
+    repeating-linear-gradient(93deg, #4b220b36 0 2px, transparent 3px 8px, #ffc77926 10px 12px, transparent 13px 18px),
+    linear-gradient(105deg, #633814, #bb7537 46%, #7e471f);
 }
 
 .lobby-card{
-  width:360px;
-  padding:32px;
-  border-radius:18px;
-  background:#f4ead8;
-  border:3px solid #8b5a2b;
-  box-shadow:0 10px 30px rgba(0,0,0,0.12);
+  box-sizing:border-box;
+  width:min(100%, 410px);
+  padding:clamp(24px, 6vw, 44px);
+  border:1px solid #a87945;
+  border-radius:5px;
+  background:radial-gradient(ellipse at 48% 35%, #fff4d9, #eed5a3 82%, #d9ac70);
+  box-shadow:0 0 0 5px #331b10, 0 14px 36px #241004a6, inset 0 0 20px #a66b282b;
+  color:#422719;
   text-align:center;
 }
 
 .bang-logo{
-  font-size:56px;
-  letter-spacing:2px;
+  font-family:Rockwell, Georgia, serif;
+  font-size:clamp(42px, 12vw, 72px);
+  font-weight:900;
+  line-height:1;
+  letter-spacing:-0.04em;
+  color:#8b231c;
   margin:0 0 24px;
+  padding-bottom:20px;
+  border-bottom:1px solid #9a642e70;
+}
+
+.lobby-card label{
+  display:block;
+  margin-bottom:6px;
+  text-align:left;
+  font-size:14px;
+  font-weight:700;
 }
 
 .lobby-input{
   width:100%;
   box-sizing:border-box;
-  margin-bottom:10px;
+  min-height:46px;
+  margin-bottom:16px;
+  padding:10px 12px;
+  border:1px solid #aa835c;
+  border-radius:4px;
+  background:#fff7e6;
+  color:inherit;
+  font:inherit;
 }
 
 .lobby-card button{
-  min-height:38px;
+  min-height:44px;
+  border-radius:4px;
+  font:inherit;
+  font-weight:700;
 }
 
-.lobby-card > .primary{
+.lobby-card > button.primary{
   display:block;
   width:100%;
-  margin-bottom:10px;
+  min-height:52px;
+  margin-bottom:12px;
+  border-color:#6b1b14;
+  background:#922b21;
+  color:#fff7e6;
+}
+
+.lobby-card #btnCreate{
+  border-color:#9d764e;
+  background:transparent;
+  color:inherit;
+}
+
+.lobby-card :focus-visible{
+  outline:2px solid #67251a;
+  outline-offset:3px;
 }
 
 .lobby-sub-info{
