@@ -370,6 +370,7 @@ function openTargetPicker(title, candidates, onPick){
 
 // Respond modal for Missed! 등
 function openRespondModal(needs){
+  $("characterDetails").close();
   const body = $("modalBody");
   $("modalTitle").textContent = needs === "MISSED" ? "피격 응수 (Missed!)"
                           : needs === "BANG"   ? "응수 (BANG!)"
@@ -417,6 +418,53 @@ function openRespondModal(needs){
   take.onclick = ()=>{ closeModal(); socket.emit("action:respond", {}); };
   body.appendChild(take);
   openModal();
+}
+
+const CHARACTER_DETAILS = {
+  BART_CASSIDY: ["바트 캐시디", "생명력을 잃을 때마다 잃은 생명력 1당 카드 1장을 뽑습니다."],
+  BLACK_JACK: ["블랙 잭", "턴 시작에 뽑은 두 번째 카드를 공개합니다. 하트나 다이아몬드라면 카드 1장을 더 뽑습니다."],
+  CALAMITY_JANET: ["캘러미티 재닛", "뱅!을 빗나감!으로, 빗나감!을 뱅!으로 사용할 수 있습니다."],
+  EL_GRINGO: ["엘 그링고", "다른 플레이어에게 피해를 받으면 잃은 생명력 1당 그 플레이어의 손패에서 무작위로 카드 1장을 가져옵니다."],
+  JESSE_JONES: ["제시 존스", "턴 시작에 다른 생존자의 손패에서 무작위로 첫 카드 1장을 가져옵니다. 가져올 손패가 없으면 덱에서 뽑습니다."],
+  JOURDONNAIS: ["주르도네", "뱅!을 맞을 때 카드 1장을 펼칩니다. 하트가 나오면 공격을 피합니다."],
+  KIT_CARLSON: ["키트 칼슨", "턴 시작에 카드 3장을 뽑아 앞의 2장을 가져가고, 남은 1장을 덱 맨 위에 돌려놓습니다."],
+  LUCKY_DUKE: ["럭키 듀크", "판정할 때 카드 2장을 펼쳐 유리한 카드가 있으면 자동으로 선택합니다."],
+  PAUL_REGRET: ["폴 리그렛", "다른 플레이어가 자신을 볼 때 거리가 1 늘어납니다."],
+  PEDRO_RAMIREZ: ["페드로 라미레즈", "턴 시작에 버린 카드 더미가 있으면 맨 위 카드를 첫 카드로 가져옵니다."],
+  ROSE_DOOLAN: ["로즈 둘란", "자신이 다른 플레이어를 볼 때 거리가 1 줄어듭니다."],
+  SID_KETCHUM: ["시드 케첨", "손패 2장을 버려 생명력 1을 회복할 수 있습니다."],
+  SLAB_THE_KILLER: ["슬랩 더 킬러", "자신의 뱅!을 피하려면 빗나감! 효과가 두 번 필요합니다."],
+  SUZY_LAFAYETTE: ["수지 라파예트", "손패가 비면 카드 1장을 뽑습니다."],
+  VULTURE_SAM: ["벌쳐 샘", "다른 플레이어가 탈락하면 그 플레이어의 손패와 장착 카드를 가져옵니다."],
+  WILLY_THE_KID: ["윌리 더 키드", "자신의 턴에 뱅!을 횟수 제한 없이 사용할 수 있습니다."],
+};
+
+function createCharacterProfile(player){
+  const details = CHARACTER_DETAILS[player.character];
+  if (!details) return null;
+
+  const [name, ability] = details;
+  const filename = player.character.toLowerCase();
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "character-profile";
+  button.setAttribute("aria-label", `${player.nick}의 캐릭터 ${name} 정보`);
+
+  const portrait = document.createElement("img");
+  portrait.src = `assets/characters/portraits/${filename}.png`;
+  portrait.alt = "";
+  const label = document.createElement("span");
+  label.textContent = name;
+  button.append(portrait, label);
+  button.onclick = ()=>{
+    const extension = player.character === "WILLY_THE_KID" ? "png" : "webp";
+    $("characterName").textContent = name;
+    $("characterAbility").textContent = ability;
+    $("characterFullCard").src = `assets/characters/cards/${filename}.${extension}`;
+    $("characterFullCard").alt = `${name} 캐릭터 카드`;
+    $("characterDetails").showModal();
+  };
+  return button;
 }
 
 // ---------------- UI helpers ----------------
@@ -511,6 +559,9 @@ function renderPlayers(players, turnSeat, hostSeat){
       <span class="muted">${escapeHtml(equipText)}</span>
       ${kickButton}
     `;
+
+    const profile = createCharacterProfile(p);
+    if (profile) el.prepend(profile);
 
     if (p.seat === mySeat) {
       el.classList.add("me");

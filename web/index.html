@@ -95,6 +95,16 @@
 
   </main>
 
+  <dialog id="characterDetails" class="character-details" aria-labelledby="characterName">
+    <form method="dialog">
+      <button class="character-close" aria-label="캐릭터 정보 닫기" autofocus>닫기</button>
+    </form>
+    <h2 id="characterName"></h2>
+    <img id="characterFullCard" class="character-full-card" alt="" />
+    <h3>능력</h3>
+    <p id="characterAbility"></p>
+  </dialog>
+
   <!-- Simple Modal -->
   <div id="modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.35); align-items:center; justify-content:center; z-index:9998;">
     <div style="background:#fff; border-radius:12px; padding:16px; min-width:280px; max-width:90%; box-shadow:0 10px 30px rgba(0,0,0,.2)">

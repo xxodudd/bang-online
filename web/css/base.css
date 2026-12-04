@@ -136,6 +136,53 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
   text-align:center;
 }
 
+.character-profile{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  width:100%;
+  padding:3px;
+  margin-bottom:4px;
+  background:#f8ead0;
+  color:#44271a;
+  text-align:left;
+  font-family:inherit;
+  font-size:.78rem;
+  font-weight:700;
+  line-height:1.2;
+}
+
+.character-profile img{
+  width:34px;
+  height:34px;
+  flex:none;
+  object-fit:cover;
+  border-radius:6px;
+}
+
+.character-details{
+  box-sizing:border-box;
+  width:min(92vw, 390px);
+  max-height:90vh;
+  padding:20px;
+  border:2px solid #805733;
+  border-radius:12px;
+  background:#fff3db;
+  color:#44271a;
+}
+
+.character-details::backdrop{ background:#21130ec2; }
+.character-close{ float:right; }
+.character-details h2{ margin:4px 60px 12px 0; }
+.character-details h3{ margin:12px 0 4px; }
+.character-details p{ margin:0; line-height:1.5; }
+.character-full-card{
+  display:block;
+  width:100%;
+  height:min(46vh, 320px);
+  object-fit:contain;
+}
+
 .table-wrapper{
   position:relative;
 }
