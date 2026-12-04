@@ -176,6 +176,7 @@ def public_state(code):
     turn_seat = None
     if r.get("players") and r.get("status") == "IN_GAME":
         turn_seat = r["players"][r["turn_idx"]]["seat"]
+    pending = r.get("pending") or {}
     return {
         "code": code,
         "status": r.get("status", "LOBBY"),
@@ -186,7 +187,8 @@ def public_state(code):
         ],
         "turnSeat": turn_seat,
         "hostSeat": host["seat"] if host else None,
-        "pending": (r.get("pending") or {}).get("kind"),  # 예: 'ATTACK'
+        "pending": pending.get("kind"),
+        "indiansResponderSeat": next(iter(pending["queue"]), None) if pending.get("kind") == "INDIANS" else None,
         "generalStore": public_general_store(r),
         "deckCount": len(r.get("deck", [])),
         "topDiscard": r.get("discard", [])[-1] if r.get("discard") else None
@@ -644,8 +646,6 @@ def _prompt_next_in_queue(r):
     pend = r.get("pending") or {}
     if not pend or not pend.get("queue"):
         r["pending"] = None
-        if r["status"] == "IN_GAME" and not r["players"][r["turn_idx"]]["alive"]:
-            start_turn(r)
         broadcast_state(r["code"])
         return
 
@@ -1137,6 +1137,9 @@ def on_room_reconnect(data):
 
     announce(code, f"{player['nick']} 님이 재접속했습니다.")
     broadcast_state(code)
+    pending = r.get("pending") or {}
+    if pending.get("kind") == "INDIANS" and pending["queue"][:1] == [player["seat"]]:
+        _prompt_next_in_queue(r)
 
 @socketio.on("game:start")
 def on_game_start():
@@ -1505,10 +1508,9 @@ def on_action_play(data):
         broadcast_state(code)
 
     elif ctype == "INDIANS":
-        # 낸 플레이어가 먼저 응수하고, 나머지 생존자가 이어서 응수한다.
         used = me["hand"].pop(idx); discard_cards(r, [used]); dm_hand(me)
-        victims = [me["seat"]] + [p["seat"] for p in alive_players(r) if p is not me]
-        announce(code, f"{me['nick']} ▶ 인디언! (모두 BANG으로 응수하거나 피해 1)")
+        victims = [p["seat"] for p in alive_players(r) if p is not me]
+        announce(code, f"{me['nick']} ▶ 인디언! (다른 생존자는 뱅!으로 응수하거나 피해 1)")
         set_pending_queue(r, "INDIANS", me["seat"], victims, "BANG")
         broadcast_state(code)
 

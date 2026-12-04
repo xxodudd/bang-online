@@ -214,6 +214,15 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
   if ($("turnSeatView")) {
     $("turnSeatView").innerText = (state.turnSeat ?? "-");
   }
+  const indiansResponder = state.status === "IN_GAME" && state.pending === "INDIANS"
+    ? state.players.find(p => p.seat === state.indiansResponderSeat)
+    : null;
+  const indiansStatus = $("indiansStatus");
+  indiansStatus.hidden = !indiansResponder;
+  indiansStatus.textContent = indiansResponder
+    ? `인디언! ${indiansResponder.nick} 님 응답 대기 중${indiansResponder.connected ? "" : " (연결 끊김)"}`
+    : "";
+  $("btnEndTurn").disabled = !!indiansResponder;
   renderPlayers(state.players, state.turnSeat, state.hostSeat);
   renderPiles(state);
   renderGeneralStore(state);
