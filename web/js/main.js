@@ -229,7 +229,7 @@ socket.on("log", ({text})=> { addLog(text); notify(); });
 socket.on("chat:append", ({nick, text})=>{
   const chatDiv = $("waitingScreen").style.display !== "none" ? $("waitingChatLog") : logDiv;
   const line = document.createElement("div");
-  line.textContent = `[채팅] ${nick}: ${text}`;
+  line.textContent = `${nick}: ${text}`;
   chatDiv.appendChild(line);
   chatDiv.scrollTop = chatDiv.scrollHeight;
   notify();
