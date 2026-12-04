@@ -982,11 +982,13 @@ def on_room_create(data):
             "sid": request.sid,
             "nick": nick,
             "seat": 0,
+            "join_order": 0,
             "connected": True,
             "reconnect_token": secrets.token_urlsafe(24)
         }],
         "spectators": [],
         "host_sid": request.sid,
+        "next_join_order": 1,
         "status": "LOBBY",
         "turn_idx": 0,
         "deck": [],
@@ -1021,8 +1023,10 @@ def on_room_join(data):
     if r["status"] == "IN_GAME":
         r.setdefault("spectators", []).append({
             "sid": request.sid,
-            "nick": nick
+            "nick": nick,
+            "join_order": r["next_join_order"]
         })
+        r["next_join_order"] += 1
         player_room[request.sid] = code
         join_room(code)
 
@@ -1050,9 +1054,11 @@ def on_room_join(data):
         "sid": request.sid,
         "nick": nick,
         "seat": seat,
+        "join_order": r["next_join_order"],
         "connected": True,
         "reconnect_token": secrets.token_urlsafe(24)
     })
+    r["next_join_order"] += 1
 
     player_room[request.sid] = code
     join_room(code)
@@ -1097,6 +1103,8 @@ def on_room_reconnect(data):
 
     player["sid"] = request.sid
     player["connected"] = True
+    if r["host_sid"] is None:
+        assign_next_host(r)
     player_room[request.sid] = code
     join_room(code)
 
@@ -1131,6 +1139,7 @@ def on_game_start():
                 "sid": s["sid"],
                 "nick": s["nick"],
                 "seat": len(r["players"]),
+                "join_order": s["join_order"],
                 "connected": True,
                 "reconnect_token": secrets.token_urlsafe(24)
             })
@@ -1796,6 +1805,17 @@ def on_chat_send(data):
     nick = next((p["nick"] for p in r["players"] if p["sid"]==request.sid), "Player")
     socketio.emit("chat:append", {"nick": nick, "text": data.get("text","")}, room=code)
 
+def assign_next_host(r):
+    candidates = (
+        p for p in r["players"]
+        if p["connected"] and not p.get("kicked")
+        and (r["status"] != "IN_GAME" or p["alive"])
+    )
+    host = min(candidates, key=lambda p: p["join_order"], default=None)
+    r["host_sid"] = host["sid"] if host else None
+    if host:
+        announce(r["code"], f"{host['nick']} 님이 새 호스트가 되었습니다.")
+
 @socketio.on("disconnect")
 def on_disconnect():
     code = player_room.get(request.sid)
@@ -1812,9 +1832,6 @@ def on_disconnect():
             r["players"].pop(pidx)
             for i,p in enumerate(r["players"]): p["seat"] = i
 
-            if request.sid == r.get("host_sid") and r["players"]:
-                r["host_sid"] = r["players"][0]["sid"]
-
             announce(code, f"{nick} 님이 나갔습니다.")
         else:
             # 게임 중에는 자리를 보존해 같은 브라우저가 재접속할 수 있게 한다.
@@ -1823,6 +1840,8 @@ def on_disconnect():
                 announce(code, f"{nick} 님의 연결이 끊겼습니다. 재접속을 기다립니다.")
 
         player_room.pop(request.sid, None)
+        if request.sid == r["host_sid"]:
+            assign_next_host(r)
         if not r["players"]:
             rooms.pop(code, None)
         else:
