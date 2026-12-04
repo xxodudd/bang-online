@@ -582,6 +582,10 @@ def clear_pending_for_removed_player(r, seat):
 
     kind = pend.get("kind")
 
+    if kind == "JESSE_DRAW" and r["players"][r["turn_idx"]]["seat"] == seat:
+        r["pending"] = None
+        return
+
     if kind == "ATTACK" and seat in (pend.get("attacker"), pend.get("target")):
         r["pending"] = None
         return
@@ -845,34 +849,14 @@ def start_turn(r):
         return start_turn(r)
 
     # 3) 드로우 단계
-    if curr.get("character") == "JESSE_JONES":
-        candidates = [
-            p for p in alive_players(r)
-            if p["sid"] != curr["sid"] and len(p["hand"]) > 0
-        ]
+    if curr.get("character") == "JESSE_JONES" and any(
+        p is not curr and p["hand"] for p in alive_players(r)
+    ):
+        r["pending"] = {"kind": "JESSE_DRAW"}
+        broadcast_state(r["code"])
+        return
 
-        if candidates:
-            target = random.choice(candidates)
-            i = random.randrange(len(target["hand"]))
-            stolen = target["hand"].pop(i)
-
-            curr["hand"].append(stolen)
-            curr["hand"].extend(draw_n(r, 1))
-
-            dm_hand(target)
-            dm_hand(curr)
-
-            announce(
-                r["code"],
-                f"{curr['nick']} 제시 존스 능력 발동! {target['nick']}의 손패 1장을 가져오고 카드 1장을 드로우."
-            )
-        else:
-            drew = draw_n(r, 2)
-            curr["hand"].extend(drew)
-            dm_hand(curr)
-            announce(r["code"], f"{curr['nick']} 님의 차례 (카드 2장 드로우).")
-
-    elif curr.get("character") == "KIT_CARLSON":
+    if curr.get("character") == "KIT_CARLSON":
         looked = draw_n(r, 3)
 
         take = looked[:2]
@@ -934,6 +918,36 @@ def start_turn(r):
         announce(r["code"], f"{curr['nick']} 님의 차례 (카드 가져오기 단계).")
 
         broadcast_state(r["code"])
+
+@socketio.on("draw:jesse")
+def on_jesse_draw(data):
+    code, r = get_room_by_sid(request.sid)
+    if not r or r["status"] != "IN_GAME" or not ensure_my_turn(r, request.sid):
+        return
+    if (r.get("pending") or {}).get("kind") != "JESSE_DRAW":
+        return
+
+    curr = r["players"][r["turn_idx"]]
+    target_seat = data.get("targetSeat")
+    if target_seat is None:
+        r["pending"] = None
+        curr["hand"].extend(draw_n(r, 2))
+        announce(code, f"{curr['nick']} 님이 카드 더미에서 2장을 뽑았습니다.")
+    else:
+        target = next((p for p in alive_players(r) if p["seat"] == target_seat), None)
+        if not target or target is curr or not target["hand"]:
+            emit("error", {"message": "손패가 있는 다른 생존자를 선택하세요."})
+            return
+
+        r["pending"] = None
+        curr["hand"].append(target["hand"].pop(random.randrange(len(target["hand"]))))
+        curr["hand"].extend(draw_n(r, 1))
+        dm_hand(target)
+        check_suzy(r, target)
+        announce(code, f"{curr['nick']} 님이 {target['nick']}의 손패 1장과 더미에서 카드 1장을 가져왔습니다.")
+
+    dm_hand(curr)
+    broadcast_state(code)
 
 def ensure_my_turn(r, sid):
     curr = r["players"][r["turn_idx"]]

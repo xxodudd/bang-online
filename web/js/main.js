@@ -218,9 +218,11 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
   indiansStatus.textContent = indiansResponder
     ? `인디언! ${indiansResponder.nick} 님 응답 대기 중${indiansResponder.connected ? "" : " (연결 끊김)"}`
     : "";
-  $("btnEndTurn").disabled = !!indiansResponder;
+  const jesseChoosing = state.status === "IN_GAME" && state.pending === "JESSE_DRAW";
+  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing;
   renderPlayers(state.players, state.turnSeat, state.hostSeat);
   renderPiles(state);
+  renderJesseDraw(state, jesseChoosing);
   renderGeneralStore(state);
   if ($("playerCount")) {
     $("playerCount").textContent = `참가자 ${state.players.length}명`;
@@ -433,7 +435,7 @@ const CHARACTER_DETAILS = {
   BLACK_JACK: ["블랙 잭", "턴 시작에 뽑은 두 번째 카드를 공개합니다. 하트나 다이아몬드라면 카드 1장을 더 뽑습니다."],
   CALAMITY_JANET: ["캘러미티 재닛", "뱅!을 빗나감!으로, 빗나감!을 뱅!으로 사용할 수 있습니다."],
   EL_GRINGO: ["엘 그링고", "다른 플레이어에게 피해를 받으면 잃은 생명력 1당 그 플레이어의 손패에서 무작위로 카드 1장을 가져옵니다."],
-  JESSE_JONES: ["제시 존스", "턴 시작에 다른 생존자의 손패에서 무작위로 첫 카드 1장을 가져옵니다. 가져올 손패가 없으면 덱에서 뽑습니다."],
+  JESSE_JONES: ["제시 존스", "턴 시작에 거리와 관계없이 다른 생존자 한 명을 골라 손패에서 무작위로 1장을 가져오고, 두 번째 카드는 더미에서 뽑을 수 있습니다. 더미에서 두 장을 뽑아도 됩니다."],
   JOURDONNAIS: ["주르도네", "뱅!을 맞을 때 카드 1장을 펼칩니다. 하트가 나오면 공격을 피합니다."],
   KIT_CARLSON: ["키트 칼슨", "턴 시작에 카드 3장을 뽑아 앞의 2장을 가져가고, 남은 1장을 덱 맨 위에 돌려놓습니다."],
   LUCKY_DUKE: ["럭키 듀크", "판정할 때 카드 2장을 펼쳐 유리한 카드가 있으면 자동으로 선택합니다."],
@@ -653,6 +655,39 @@ function renderWaitingPlayers(state){
   list.replaceChildren(...entries);
   $("waitingPlayerCount").textContent = `${entries.length}명`;
   $("btnStart").disabled = mySeat === null || mySeat !== state.hostSeat;
+}
+
+function renderJesseDraw(state, choosing){
+  const panel = $("jesseDraw");
+  panel.hidden = !choosing;
+  panel.replaceChildren();
+  if (!choosing) return;
+
+  const title = document.createElement("p");
+  const jesse = state.players.find(p => p.seat === state.turnSeat);
+  if (mySeat !== state.turnSeat) {
+    title.textContent = `${jesse?.nick ?? "제시 존스"} 님이 카드를 어디서 가져올지 고르는 중입니다.`;
+    panel.append(title);
+    return;
+  }
+
+  title.textContent = "제시 존스 · 첫 카드를 가져올 상대를 선택하세요.";
+  const choices = document.createElement("div");
+  choices.className = "row";
+  const addChoice = (label, targetSeat)=>{
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.onclick = () => socket.emit("draw:jesse", { targetSeat });
+    choices.append(button);
+  };
+  for (const player of state.players) {
+    if (player.seat !== mySeat && player.alive && player.handCount > 0) {
+      addChoice(player.nick, player.seat);
+    }
+  }
+  addChoice("카드 더미에서 2장 뽑기", null);
+  panel.append(title, choices);
 }
 
 function renderGeneralStore(state){
