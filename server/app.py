@@ -333,14 +333,13 @@ def next_turn_index(r):
 
 # ---------- 거리/무기 유틸 ----------
 
-def alive_ordered_seats(r):
-    """생존자 좌석을 원형 순서(좌석 번호 오름차순)로 반환"""
-    return [p["seat"] for p in r["players"] if p["alive"]]
-
 def ring_distance_on_alive(r, seatA, seatB):
-    """사망자 건너뛴 원형 최단거리"""
-    seats = alive_ordered_seats(r)
-    if seatA not in seats or seatB not in seats or not seats:
+    """사망자와 연결이 끊긴 중간 좌석을 건너뛴 원형 최단거리."""
+    seats = [
+        p["seat"] for p in alive_players(r)
+        if p.get("connected", True) or p["seat"] in (seatA, seatB)
+    ]
+    if seatA not in seats or seatB not in seats:
         return 0
     n = len(seats)
     ia = seats.index(seatA)
@@ -370,7 +369,7 @@ def has_unlimited_bang(p):
 def dist_with_modifiers(r, viewer, target):
     """
     viewer가 target을 '볼 때'의 유효 거리
-    - 기본: 원형 최단거리(사망자 제외)
+    - 기본: 원형 최단거리(사망자와 연결이 끊긴 중간 좌석 제외)
     - +1: target이 MUSTANG 또는 PAUL_REGRET
     - -1: viewer가 SCOPE 또는 ROSE_DOOLAN
     - 최소 1 보정
