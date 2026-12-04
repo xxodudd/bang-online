@@ -1827,11 +1827,15 @@ def on_action_respond(data):
 
 @socketio.on("chat:send")
 def on_chat_send(data):
-    code = player_room.get(request.sid)
-    if not code: return
-    r = rooms.get(code)
-    nick = next((p["nick"] for p in r["players"] if p["sid"]==request.sid), "Player")
-    socketio.emit("chat:append", {"nick": nick, "text": data.get("text","")}, room=code)
+    code, r = get_room_by_sid(request.sid)
+    if not r:
+        return
+    member = next(
+        (p for p in r["players"] + r.get("spectators", []) if p["sid"] == request.sid),
+        None
+    )
+    if member:
+        socketio.emit("chat:append", {"nick": member["nick"], "text": data.get("text", "")}, room=code)
 
 def assign_next_host(r):
     candidates = (
@@ -1846,9 +1850,10 @@ def assign_next_host(r):
 
 @socketio.on("disconnect")
 def on_disconnect():
-    code = player_room.get(request.sid)
-    if not code or code not in rooms: return
-    r = rooms[code]
+    code = player_room.pop(request.sid, None)
+    r = rooms.get(code)
+    if not r:
+        return
     pidx = next((i for i,p in enumerate(r["players"]) if p["sid"]==request.sid), None)
 
     if pidx is not None:
@@ -1867,7 +1872,6 @@ def on_disconnect():
             if not player.get("kicked"):
                 announce(code, f"{nick} 님의 연결이 끊겼습니다. 재접속을 기다립니다.")
 
-        player_room.pop(request.sid, None)
         if request.sid == r["host_sid"]:
             assign_next_host(r)
         if not r["players"]:
@@ -1883,7 +1887,6 @@ def on_disconnect():
     )
     if spectator:
         r["spectators"].remove(spectator)
-        player_room.pop(request.sid, None)
         broadcast_state(code)
 
 if __name__ == "__main__":
