@@ -189,6 +189,8 @@ def public_state(code):
         "hostSeat": host["seat"] if host else None,
         "pending": pending.get("kind"),
         "indiansResponderSeat": next(iter(pending["queue"]), None) if pending.get("kind") == "INDIANS" else None,
+        "luckyReveal": {key: pending[key] for key in ("seat", "cards", "reason", "token")}
+        if pending.get("kind") == "LUCKY_REVEAL" else None,
         "generalStore": public_general_store(r),
         "deckCount": len(r.get("deck", [])),
         "topDiscard": r.get("discard", [])[-1] if r.get("discard") else None
@@ -251,45 +253,42 @@ def reveal_one(r):
         discard_cards(r, [card])
     return card
 
-def reveal_for_player(r, p, prefer_func=None):
-    """
-    카드 펼치기.
-    럭키 듀크면 2장을 펼치고 유리한 카드 1장을 자동 선택한다.
-    선택하지 않은 카드도 버린 카드 더미로 간다.
-    """
-    if p.get("character") == "LUCKY_DUKE":
-        cards = []
+def reveal_for_player(r, p, reason, resume):
+    if p.get("character") != "LUCKY_DUKE":
+        return resume(reveal_one(r))
 
-        first = draw_one(r)
-        second = draw_one(r)
-
-        if first:
-            cards.append(first)
-        if second:
-            cards.append(second)
-
-        if not cards:
-            return None
-
-        chosen = cards[0]
-
-        if prefer_func:
-            preferred = [c for c in cards if prefer_func(c)]
-            if preferred:
-                chosen = preferred[0]
-
+    cards = draw_n(r, 2)
+    if len(cards) < 2:
         discard_cards(r, cards)
+        return resume(cards[0] if cards else None)
 
-        announce(
-            r["code"],
-            f"{p['nick']} 럭키 듀크 능력 발동! "
-            f"펼친 카드: {', '.join([c['rank'] + ' ' + c['suit'] for c in cards])} / "
-            f"선택: {chosen['rank']} {chosen['suit']}"
-        )
+    r["pending"] = {
+        "kind": "LUCKY_REVEAL", "seat": p["seat"], "reason": reason,
+        "cards": cards, "token": secrets.token_urlsafe(12),
+        "previous": r.get("pending"), "resume": resume,
+    }
+    broadcast_state(r["code"])
 
-        return chosen
+@socketio.on("draw:lucky")
+def on_lucky_reveal(data):
+    code, r = get_room_by_sid(request.sid)
+    if not r or r["status"] != "IN_GAME":
+        return
+    pending = r.get("pending") or {}
+    if pending.get("kind") != "LUCKY_REVEAL" or data.get("token") != pending["token"]:
+        return
+    player = get_player_by_sid(r, request.sid)
+    if not player or not player["alive"] or player["seat"] != pending["seat"]:
+        return
+    chosen = next((card for card in pending["cards"] if card["id"] == data.get("cardId")), None)
+    if not chosen:
+        emit("error", {"message": "펼친 두 장 중 한 장을 선택하세요."})
+        return
 
-    return reveal_one(r)
+    r["pending"] = pending["previous"]
+    discard_cards(r, [card for card in pending["cards"] if card is not chosen] + [chosen])
+    announce(code, f"{player['nick']} 님이 럭키 듀크 판정 카드 {chosen['rank']} {chosen['suit']}을(를) 선택했습니다.")
+    pending["resume"](chosen)
 
 def is_heart(card):
     return card and card.get("suit") == "heart"
@@ -570,6 +569,15 @@ def clear_pending_for_removed_player(r, seat):
     pend = r.get("pending")
     if not pend:
         return
+    if pend["kind"] == "LUCKY_REVEAL":
+        previous = pend["previous"] or {}
+        if r["status"] != "IN_GAME" or seat in (pend["seat"], previous.get("attacker")):
+            discard_cards(r, pend["cards"])
+            r["pending"] = pend["previous"] if previous.get("attacker") != seat else None
+            clear_pending_for_removed_player(r, seat)
+        elif previous.get("kind") == "GATLING":
+            previous["queue"] = [queued for queued in previous["queue"] if queued != seat]
+        return
     if pend["kind"] == "GENERAL_STORE":
         pend["queue"] = [queued for queued in pend["queue"] if queued != seat]
         finish_general_store_if_needed(
@@ -658,30 +666,46 @@ def _prompt_next_in_queue(r):
 
     # GATLING에서만 술통 자동 판정 먼저
     if pend["kind"] == "GATLING" and target["board"].get("barrel"):
-        revealed = reveal_for_player(r, target, prefer_func=is_heart)
-
-        if revealed and is_heart(revealed):
-            announce(
-                r["code"],
-                f"{target['nick']} : 🍺 술통 판정 성공! 기관총 회피 "
-                f"({revealed['rank']} {revealed['suit']})"
-            )
-            pend["queue"].pop(0)
-            return _prompt_next_in_queue(r)
-        else:
-            if revealed:
-                announce(
-                    r["code"],
-                    f"{target['nick']} : 🍺 술통 판정 실패 "
-                    f"({revealed['rank']} {revealed['suit']})"
-                )
-            else:
-                announce(
-                    r["code"],
-                    f"{target['nick']} : 🍺 술통 판정 카드 없음 (실패)"
-                )
+        return reveal_for_player(r, target, "술통 · 기관총 방어", lambda card: finish_gatling_barrel(r, target, card))
 
     socketio.emit("prompt:respond", {"needs": pend["needs"]}, to=target["sid"])
+    broadcast_state(r["code"])
+
+def finish_gatling_barrel(r, target, card):
+    pend = r["pending"]
+    if check_barrel(r, target, card, "기관총"):
+        pend["queue"].pop(0)
+        return _prompt_next_in_queue(r)
+    socketio.emit("prompt:respond", {"needs": pend["needs"]}, to=target["sid"])
+    broadcast_state(r["code"])
+
+def check_barrel(r, target, card, attack_name):
+    success = is_heart(card)
+    outcome = f"성공! {attack_name} 회피" if success else "실패"
+    result = f"{card['rank']} {card['suit']}" if card else "판정 카드 없음"
+    announce(r["code"], f"{target['nick']} : 🍺 술통 판정 {outcome} ({result})")
+    return success
+
+def finish_bang_barrel(r, attacker, target, card):
+    if check_barrel(r, target, card, "뱅!"):
+        r["pending"] = None
+        return broadcast_state(r["code"])
+    return prompt_bang_defense(r, attacker, target)
+
+def prompt_bang_defense(r, attacker, target):
+    code = r["code"]
+    if target.get("character") == "JOURDONNAIS":
+        card = reveal_one(r)
+        if is_heart(card):
+            announce(code, f"{target['nick']} 주르도네 능력 발동! 하트 판정으로 뱅 회피 ({card['rank']} {card['suit']})")
+            r["pending"] = None
+            return broadcast_state(code)
+        if card:
+            announce(code, f"{target['nick']} 주르도네 능력 실패 ({card['rank']} {card['suit']})")
+
+    announce(code, f"{attacker['nick']} → {target['nick']} : 뱅!")
+    socketio.emit("prompt:respond", {"needs": "MISSED", "count": r["pending"]["missed_needed"]}, to=target["sid"])
+    broadcast_state(code)
 
 def next_alive_right(r, seat):
     """시계 방향 다음 생존자(턴 진행용)"""
@@ -746,17 +770,7 @@ def apply_damage(r, target, amount, source=None):
         
     return False
 
-def resolve_dynamite(r, curr):
-    """턴 시작: 다이너마이트 → 실제 카드 펼치기로 폭발/이동 처리"""
-    if not curr["board"].get("dynamite"):
-        return False
-
-    revealed = reveal_for_player(
-        r,
-        curr,
-        prefer_func=lambda c: not is_dynamite_explode(c)
-    )
-
+def resolve_dynamite(r, curr, revealed):
     if is_dynamite_explode(revealed):
         curr["board"]["dynamite"] = False
         announce(
@@ -787,12 +801,7 @@ def resolve_dynamite(r, curr):
 
     return True
 
-def resolve_jail(r, curr):
-    """턴 시작: 감옥 → 실제 카드 펼치기로 판정"""
-    if not curr["board"].get("jail"):
-        return False, False  # (resolved, skip_turn)
-
-    revealed = reveal_for_player(r, curr, prefer_func=is_heart)
+def resolve_jail(r, curr, revealed):
     curr["board"]["jail"] = False
 
     if is_heart(revealed):
@@ -801,7 +810,7 @@ def resolve_jail(r, curr):
             f"🔓 감옥 판정 성공! {curr['nick']} 턴 진행 "
             f"({revealed['rank']} {revealed['suit']})"
         )
-        return True, False
+        return False
 
     if revealed:
         announce(
@@ -815,7 +824,7 @@ def resolve_jail(r, curr):
             f"🚫 감옥 판정 카드 없음! {curr['nick']} 턴 스킵"
         )
 
-    return True, True
+    return True
 
 def start_turn(r):
     """턴 시작: bang_used 리셋 → 다이너마이트 → 감옥 → (살아 있고 스킵이 아니면) 드로우2"""
@@ -826,29 +835,32 @@ def start_turn(r):
 
     curr["bang_used"] = False
 
-    # 1) 다이너마이트
-    if resolve_dynamite(r, curr):
-        # 폭발로 사망해 게임이 끝났을 수 있음
-        if r["status"] != "IN_GAME":
-            return
+    if curr["board"].get("dynamite"):
+        return reveal_for_player(r, curr, "다이너마이트", lambda card: finish_turn_dynamite(r, curr, card))
+    return start_turn_jail(r, curr)
 
-        # 다이너마이트로 사망했다면 감옥/드로우 단계를 진행하지 않고
-        # 즉시 다음 생존자에게 턴을 넘긴다.
-        if not curr["alive"]:
-            r["turn_idx"] = next_turn_index(r)
-            start_turn(r)
-            broadcast_state(r["code"])
-            return
+def finish_turn_dynamite(r, curr, card):
+    resolve_dynamite(r, curr, card)
+    if r["status"] != "IN_GAME":
+        return
+    if not curr["alive"]:
+        r["turn_idx"] = next_turn_index(r)
+        return start_turn(r)
+    return start_turn_jail(r, curr)
 
-    # 2) 감옥
-    _, skip = resolve_jail(r, curr)
-    if skip:
-        # 다음 생존자에게 턴 넘김
+def start_turn_jail(r, curr):
+    if curr["board"].get("jail"):
+        return reveal_for_player(r, curr, "감옥", lambda card: finish_turn_jail(r, curr, card))
+    return start_turn_draw(r, curr)
+
+def finish_turn_jail(r, curr, card):
+    if resolve_jail(r, curr, card):
         r["turn_idx"] = next_alive_right(r, r["turn_idx"])
         broadcast_state(r["code"])
         return start_turn(r)
+    return start_turn_draw(r, curr)
 
-    # 3) 드로우 단계
+def start_turn_draw(r, curr):
     if curr.get("character") == "JESSE_JONES" and any(
         p is not curr and p["hand"] for p in alive_players(r)
     ):
@@ -1300,63 +1312,17 @@ def on_action_play(data):
 
         check_suzy(r, me)
 
-        # 0) 술통(Barrel) 판정: target이 barrel 장착 시 하트면 자동 회피
-        if target["board"].get("barrel"):
-            revealed = reveal_for_player(r, target, prefer_func=is_heart)
-
-            if is_heart(revealed):
-                announce(
-                    code,
-                    f"{target['nick']} : 🍺 술통 판정 성공! 공격 회피 "
-                    f"({revealed['rank']} {revealed['suit']})"
-                )
-                me["bang_used"] = True
-                broadcast_state(code)
-                return
-            else:
-                announce(
-                    code,
-                    f"{target['nick']} : 🍺 술통 판정 실패 "
-                    f"({revealed['rank']} {revealed['suit']})"
-                )
-
-        if target.get("character") == "JOURDONNAIS":
-            revealed = reveal_for_player(r, target, prefer_func=is_heart)
-
-            if is_heart(revealed):
-                announce(
-                    code,
-                    f"{target['nick']} 주르도네 능력 발동! 하트 판정으로 뱅 회피 "
-                    f"({revealed['rank']} {revealed['suit']})"
-                )
-                me["bang_used"] = True
-                broadcast_state(code)
-                return
-            else:
-                if revealed:
-                    announce(
-                        code,
-                        f"{target['nick']} 주르도네 능력 실패 "
-                        f"({revealed['rank']} {revealed['suit']})"
-                    )
-        
-        # 1) 공격 대기 상태 설정 및 MISSED 요청
+        me["bang_used"] = True
         r["pending"] = {
             "kind": "ATTACK",
             "attacker": me["seat"],
             "target": target["seat"],
             "missed_needed": 2 if me.get("character") == "SLAB_THE_KILLER" else 1,
             "missed_used": 0,
-            }
-        announce(code, f"{me['nick']} → {target['nick']} : 뱅!")
-        # 대상에게 방어 요청
-        socketio.emit(
-            "prompt:respond",
-            {"needs": "MISSED", "count": r["pending"]["missed_needed"]},
-            to=target["sid"]
-        )
-        me["bang_used"] = True
-        broadcast_state(code)
+        }
+        if target["board"].get("barrel"):
+            return reveal_for_player(r, target, "술통 · 뱅! 방어", lambda card: finish_bang_barrel(r, me, target, card))
+        return prompt_bang_defense(r, me, target)
 
     elif ctype == "BEER":
         # 카드 소모

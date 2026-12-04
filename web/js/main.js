@@ -219,9 +219,11 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
     ? `인디언! ${indiansResponder.nick} 님 응답 대기 중${indiansResponder.connected ? "" : " (연결 끊김)"}`
     : "";
   const jesseChoosing = state.status === "IN_GAME" && state.pending === "JESSE_DRAW";
-  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing;
+  const luckyReveal = state.status === "IN_GAME" ? state.luckyReveal : null;
+  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing || !!luckyReveal;
   renderPlayers(state.players, state.turnSeat, state.hostSeat);
   renderPiles(state);
+  renderLuckyReveal(state.players, luckyReveal);
   renderJesseDraw(state, jesseChoosing);
   renderGeneralStore(state);
   if ($("playerCount")) {
@@ -438,7 +440,7 @@ const CHARACTER_DETAILS = {
   JESSE_JONES: ["제시 존스", "턴 시작에 거리와 관계없이 다른 생존자 한 명을 골라 손패에서 무작위로 1장을 가져오고, 두 번째 카드는 더미에서 뽑을 수 있습니다. 더미에서 두 장을 뽑아도 됩니다."],
   JOURDONNAIS: ["주르도네", "뱅!을 맞을 때 카드 1장을 펼칩니다. 하트가 나오면 공격을 피합니다."],
   KIT_CARLSON: ["키트 칼슨", "턴 시작에 카드 3장을 뽑아 앞의 2장을 가져가고, 남은 1장을 덱 맨 위에 돌려놓습니다."],
-  LUCKY_DUKE: ["럭키 듀크", "판정할 때 카드 2장을 펼쳐 유리한 카드가 있으면 자동으로 선택합니다."],
+  LUCKY_DUKE: ["럭키 듀크", "판정으로 카드를 펼칠 때마다 카드 2장을 펼치고, 그중 판정에 사용할 카드 1장을 직접 선택합니다."],
   PAUL_REGRET: ["폴 리그렛", "다른 플레이어가 자신을 볼 때 거리가 1 늘어납니다."],
   PEDRO_RAMIREZ: ["페드로 라미레즈", "턴 시작에 버린 카드 더미가 있으면 맨 위 카드를 첫 카드로 가져옵니다."],
   ROSE_DOOLAN: ["로즈 둘란", "자신이 다른 플레이어를 볼 때 거리가 1 줄어듭니다."],
@@ -655,6 +657,34 @@ function renderWaitingPlayers(state){
   list.replaceChildren(...entries);
   $("waitingPlayerCount").textContent = `${entries.length}명`;
   $("btnStart").disabled = mySeat === null || mySeat !== state.hostSeat;
+}
+
+function renderLuckyReveal(players, reveal){
+  const panel = $("luckyReveal");
+  panel.hidden = !reveal;
+  panel.replaceChildren();
+  if (!reveal) return;
+
+  const canChoose = mySeat === reveal.seat;
+  const player = players.find(p => p.seat === reveal.seat);
+  const title = document.createElement("p");
+  title.textContent = canChoose
+    ? `${reveal.reason} 판정 · 사용할 카드를 한 장 선택하세요.`
+    : `${player?.nick ?? "럭키 듀크"} 님이 ${reveal.reason} 판정 카드를 고르는 중입니다.`;
+  const cards = document.createElement("div");
+  cards.className = "hand-area";
+  for (const card of reveal.cards) {
+    const item = document.createElement(canChoose ? "button" : "span");
+    item.className = "pill card-rank";
+    item.dataset.suit = card.suit;
+    item.textContent = `${card.rank} ${CARD_SUITS[card.suit] ?? ""}`;
+    if (canChoose) {
+      item.type = "button";
+      item.onclick = () => socket.emit("draw:lucky", { cardId: card.id, token: reveal.token });
+    }
+    cards.append(item);
+  }
+  panel.append(title, cards);
 }
 
 function renderJesseDraw(state, choosing){
