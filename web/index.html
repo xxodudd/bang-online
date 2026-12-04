@@ -64,10 +64,11 @@
 
     <section class="table-area">
       <div class="table-status">
-        <span>플레이어 <b id="playerCount"></b></span>
+        <h1 class="game-heading">BANG!</h1>
 
         <div class="game-actions">
-          <span>현재 턴: <b id="turnSeatView">-</b></span>
+          <span id="playerCount" class="game-player-count"></span>
+          <span>현재 턴 <b id="turnSeatView">-</b></span>
           <button id="btnEndTurn">턴 종료</button>
         </div>
       </div>
@@ -84,40 +85,42 @@
 
     <section id="generalStore" class="hand-section" aria-live="polite" hidden></section>
 
-    <section class="message-area">
-      <div class="message-header">
-        <b>게임 로그 / 채팅</b>
-      </div>
-
-      <div id="log"></div>
-
-      <div class="chat-input-row">
-        <input id="chatInput" placeholder="메시지 입력" />
-        <button id="btnSend" class="primary">보내기</button>
-      </div>
-    </section>
-
-    <section class="hand-section">
-      <div class="hand-title">
-        <b>내 손패</b>
-        <div id="roleBadge" class="pill" style="display:none;">
-          <span>내 역할: <b id="myRole"></b></span>
+    <div class="game-bottom">
+      <section class="hand-section">
+        <div class="hand-title">
+          <b>내 손패</b>
+          <div id="roleBadge" class="pill" style="display:none;">
+            <span>내 역할: <b id="myRole"></b></span>
+          </div>
         </div>
-      </div>
 
-      <div id="handArea" class="hand-area"></div>
-    </section>
+        <div id="handArea" class="hand-area"></div>
+      </section>
+
+      <section class="message-area">
+        <div class="message-header">
+          <b>게임 로그 / 채팅</b>
+        </div>
+
+        <div id="log"></div>
+
+        <div class="chat-input-row">
+          <input id="chatInput" aria-label="게임 채팅 메시지" placeholder="메시지 입력" />
+          <button id="btnSend" class="primary">보내기</button>
+        </div>
+      </section>
+    </div>
 
   </main>
 
-  <dialog id="characterDetails" class="character-details" aria-labelledby="characterName">
+  <dialog id="cardDetails" class="card-details" aria-labelledby="cardDetailsName">
     <form method="dialog">
-      <button class="character-close" aria-label="캐릭터 정보 닫기" autofocus>닫기</button>
+      <button class="card-details-close" aria-label="카드 정보 닫기" autofocus>닫기</button>
     </form>
-    <h2 id="characterName"></h2>
-    <img id="characterFullCard" class="character-full-card" alt="" />
-    <h3>능력</h3>
-    <p id="characterAbility"></p>
+    <h2 id="cardDetailsName"></h2>
+    <img id="cardDetailsImage" class="card-details-image" alt="" />
+    <h3 id="cardDetailsLabel"></h3>
+    <p id="cardDetailsDescription"></p>
   </dialog>
 
   <!-- Simple Modal -->

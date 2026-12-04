@@ -207,7 +207,8 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
   }
 
   if ($("turnSeatView")) {
-    $("turnSeatView").innerText = (state.turnSeat ?? "-");
+    const activePlayer = state.players.find(p => p.seat === state.turnSeat);
+    $("turnSeatView").textContent = activePlayer?.nick ?? "-";
   }
   const indiansResponder = state.status === "IN_GAME" && state.pending === "INDIANS"
     ? state.players.find(p => p.seat === state.indiansResponderSeat)
@@ -222,7 +223,7 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
   renderPiles(state);
   renderGeneralStore(state);
   if ($("playerCount")) {
-    $("playerCount").textContent = `(${state.players.length}명)`;
+    $("playerCount").textContent = `참가자 ${state.players.length}명`;
   }
 });
 socket.on("log", ({text})=> { addLog(text); notify(); });
@@ -267,6 +268,8 @@ socket.on("error", ({message})=>{
     
 // --------- Game state cache & hand UI ---------
 let lastState = { players: [], turnSeat: null };
+const CARD_SUITS = { heart: "♥", diamond: "♦", spade: "♠", club: "♣" };
+
 function renderHand(hand){
   myLatestHand = hand || [];
   const root = $("handArea");
@@ -286,7 +289,16 @@ function renderHand(hand){
     btn.dataset.cardId = card.id || "";
     btn.dataset.cardType = card.type || "";
     btn.title = card.type || card.name || "CARD";
-    btn.textContent = card.name || card.type || "CARD";
+    const name = document.createElement("span");
+    name.textContent = card.name || card.type || "CARD";
+    btn.append(name);
+    if (card.rank && Object.hasOwn(CARD_SUITS, card.suit)) {
+      const rank = document.createElement("span");
+      rank.className = "card-rank";
+      rank.dataset.suit = card.suit;
+      rank.textContent = `${card.rank} ${CARD_SUITS[card.suit]}`;
+      btn.append(rank);
+    }
     btn.onclick = ()=>onPlayCard(card);
     root.appendChild(btn);
   });
@@ -366,7 +378,7 @@ function openTargetPicker(title, candidates, onPick){
 
 // Respond modal for Missed! 등
 function openRespondModal(needs){
-  $("characterDetails").close();
+  $("cardDetails").close();
   const body = $("modalBody");
   $("modalTitle").textContent = needs === "MISSED" ? "피격 응수 (Missed!)"
                           : needs === "BANG"   ? "응수 (BANG!)"
@@ -454,11 +466,7 @@ function createCharacterProfile(player){
   button.append(portrait, label);
   button.onclick = ()=>{
     const extension = player.character === "WILLY_THE_KID" ? "png" : "webp";
-    $("characterName").textContent = name;
-    $("characterAbility").textContent = ability;
-    $("characterFullCard").src = `assets/characters/cards/${filename}.${extension}`;
-    $("characterFullCard").alt = `${name} 캐릭터 카드`;
-    $("characterDetails").showModal();
+    showCardDetails(name, "능력", ability, `assets/characters/cards/${filename}.${extension}`);
   };
   return button;
 }
@@ -472,6 +480,56 @@ function renderHealth(hp, maxHp){
   return `<span class="player-health" role="img" aria-label="체력 ${filled}/${maxHp}">
     <span class="heart-filled" aria-hidden="true">${"♥︎".repeat(filled)}</span><span class="heart-empty" aria-hidden="true">${"♡".repeat(maxHp - filled)}</span>
   </span>`;
+}
+
+function showCardDetails(name, label, description, imageUrl){
+  $("cardDetailsName").textContent = name;
+  $("cardDetailsLabel").textContent = label;
+  $("cardDetailsDescription").textContent = description;
+  $("cardDetailsImage").src = imageUrl;
+  $("cardDetailsImage").alt = `${name} 카드`;
+  $("cardDetails").showModal();
+}
+
+const EQUIPMENT_DETAILS = {
+  barrel: ["술통", "뱅!을 맞을 때 카드 1장을 펼칩니다. 하트가 나오면 빗나감! 효과를 한 번 얻습니다."],
+  mustang: ["야생마", "다른 플레이어가 자신을 볼 때 거리가 1 늘어납니다."],
+  scope: ["조준경", "자신이 다른 플레이어를 볼 때 거리가 1 줄어듭니다. 거리는 최소 1입니다."],
+  jail: ["감옥", "턴 시작에 카드 1장을 펼칩니다. 하트가 나오면 정상적으로 턴을 진행하고, 그 외에는 턴을 건너뜁니다. 판정 후 감옥은 해제됩니다."],
+  dynamite: ["다이너마이트", "턴 시작에 카드 1장을 펼칩니다. 스페이드 2~9가 나오면 폭발해 생명력 3을 잃습니다. 그 외에는 왼쪽의 다음 생존자에게 넘어갑니다."],
+  volcanic: ["볼캐닉", "사정거리 1. 자신의 턴에 뱅!을 횟수 제한 없이 사용할 수 있습니다."],
+  schofield: ["스코필드", "사정거리 2 이내의 플레이어에게 뱅!을 사용할 수 있습니다."],
+  remington: ["레밍턴", "사정거리 3 이내의 플레이어에게 뱅!을 사용할 수 있습니다."],
+  carbine: ["카빈", "사정거리 4 이내의 플레이어에게 뱅!을 사용할 수 있습니다."],
+  winchester: ["윈체스터", "사정거리 5 이내의 플레이어에게 뱅!을 사용할 수 있습니다."],
+};
+
+function createEquipmentCards(board){
+  const equipped = [board.weapon?.toLowerCase()];
+  equipped.push(...["barrel", "mustang", "scope", "jail", "dynamite"].filter(key => board[key]));
+  const cards = equipped.filter(key => Object.hasOwn(EQUIPMENT_DETAILS, key));
+  if (!cards.length) return null;
+
+  const group = document.createElement("div");
+  group.className = "equipment-cards";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", "장착 카드");
+  for (const key of cards) {
+    const [name, description] = EQUIPMENT_DETAILS[key];
+    const imageUrl = `assets/equipment/${key}.webp`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "equipment-card";
+    button.setAttribute("aria-label", `${name} 카드 효과 보기`);
+    button.title = name;
+    const image = document.createElement("img");
+    image.src = imageUrl;
+    image.alt = "";
+    button.append(image);
+    button.onclick = () => showCardDetails(name, "효과", description, imageUrl);
+    group.append(button);
+  }
+  return group;
 }
 
 // ---------------- UI helpers ----------------
@@ -531,44 +589,39 @@ function renderPlayers(players, turnSeat, hostSeat){
     el.style.left = pos.left;
     el.style.top = pos.top;
 
-    const board = p.board || {};
-    const equips = [];
-
-    if (board.weapon && board.weapon !== "Colt45") equips.push(`무기: ${board.weapon}`);
-    if (board.barrel) equips.push("술통");
-    if (board.mustang) equips.push("야생마");
-    if (board.scope) equips.push("조준경");
-    if (board.jail) equips.push("감옥");
-    if (board.dynamite) equips.push("다이너마이트");
-
-    const equipText = equips.length ? equips.join(" / ") : "장착 없음";
-
-    const roleText =
-      p.revealedRole
-        ? `<br/>역할: ${ROLE_KR[p.revealedRole] || p.revealedRole}`
-        : "";
+    const isSheriff = p.revealedRole === "SHERIFF";
+    const roleText = p.revealedRole && !isSheriff
+      ? `<br/>역할: ${escapeHtml(ROLE_KR[p.revealedRole] || p.revealedRole)}`
+      : "";
 
     const connectionText = p.connected ? "" : "<br/><span class=\"muted\">연결 끊김</span>";
     const eliminatedText = p.alive ? "" : "<br/><span class=\"muted\">탈락 · 관전 중</span>";
-    const kickButton =
-      mySeat === hostSeat && p.seat !== mySeat && p.alive
-        ? `<br/><button type="button" onclick="kickPlayer(${p.seat})">강제 퇴장</button>`
+    const handCount = Number.isInteger(p.handCount) ? p.handCount : "?";
+    const playerActions =
+      mySeat !== null && mySeat === hostSeat && p.seat !== mySeat && p.alive
+        ? `<details class="player-actions" name="player-actions">
+            <summary aria-label="${escapeHtml(p.nick)} 관리">⋯</summary>
+            <button type="button" onclick="kickPlayer(${p.seat})">강제 퇴장</button>
+          </details>`
         : "";
 
     el.innerHTML = `
-      <b>${escapeHtml(p.nick)}</b><br/>
+      <div class="player-name">
+        ${isSheriff ? '<span class="sheriff-badge">★ 보안관</span>' : ""}
+        <b>${escapeHtml(p.nick)}</b>
+        ${playerActions}
+      </div>
       ${renderHealth(p.hp, p.maxHp)}<br/>
-      손패 ${p.handCount ?? "?"}장
+      <span class="player-hand-count" role="img" aria-label="손패 ${handCount}장"><span aria-hidden="true"><span class="hand-count-icon">🂠</span> ${handCount}</span></span>
       ${roleText}
       ${connectionText}
       ${eliminatedText}
-      <br/>
-      <span class="muted">${escapeHtml(equipText)}</span>
-      ${kickButton}
     `;
 
     const profile = createCharacterProfile(p);
     if (profile) el.prepend(profile);
+    const equipment = createEquipmentCards(p.board || {});
+    if (equipment) el.append(equipment);
 
     if (p.seat === mySeat) {
       el.classList.add("me");
@@ -637,18 +690,19 @@ function renderPiles(state){
   if(!root) return;
 
   const top = state.topDiscard;
+  const suit = top && Object.hasOwn(CARD_SUITS, top.suit) ? top.suit : "";
 
   root.innerHTML = `
-    <div class="card">
-      <b>🃏 카드 더미</b><br/>
+    <div class="card deck-pile">
+      <b>카드 더미</b><br/>
       남은 카드: ${state.deckCount ?? 0}장
     </div>
 
-    <div class="card">
-      <b>🗑️ 버린 더미</b><br/>
+    <div class="card discard-pile">
+      <b>버린 더미</b><br/>
       ${
         top
-          ? `${escapeHtml(top.name || top.type)}<br/><span class="muted">${escapeHtml(top.rank || "")} ${escapeHtml(top.suit || "")}</span>`
+          ? `${escapeHtml(top.name || top.type)}<br/><span class="card-rank" data-suit="${suit}">${escapeHtml(top.rank || "")} ${CARD_SUITS[suit] ?? ""}</span>`
           : `<span class="muted">비어 있음</span>`
       }
     </div>
