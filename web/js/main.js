@@ -39,7 +39,6 @@ window.kickPlayer = function(targetSeat){
 const $ = (id)=>document.getElementById(id);
 
 const logDiv = $("log");
-const chatDiv = $("log");
 const soundToggle = $("soundToggle");
 
 // Restore last nick/room
@@ -66,20 +65,24 @@ if ($("btnEndTurn")) {
 }
 
 // Chat actions
-$("btnSend").onclick = sendChat;
-$("chatInput").addEventListener("keydown", (e)=>{
-  if(e.key === "Enter"){
-    e.preventDefault();
-    sendChat();
-  }
-});
-
-function sendChat(){
-  const text = $("chatInput").value.trim();
-  if(!text) return;
-  socket.emit("chat:send", { text });
-  $("chatInput").value = "";
+function bindChat(inputId, buttonId){
+  const input = $(inputId);
+  const send = ()=>{
+    const text = input.value.trim();
+    if (!text) return;
+    socket.emit("chat:send", { text });
+    input.value = "";
+  };
+  $(buttonId).onclick = send;
+  input.addEventListener("keydown", (event)=>{
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      send();
+    }
+  });
 }
+bindChat("chatInput", "btnSend");
+bindChat("waitingChatInput", "btnWaitingSend");
 
 // Copy room code
 $("btnCopy").onclick = async ()=>{
@@ -170,9 +173,6 @@ socket.on("seat:update", ({seat, reconnectToken})=>{
     }
     sessionStorage.setItem("bang:reconnectToken", reconnectToken);
   }
-  if ($("mySeat")) {
-    $("mySeat").innerText = seat ?? "-";
-  }
 });
 
 socket.on("room:reconnected", ({code, seat})=>{
@@ -198,13 +198,8 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
   if (state.status === "IN_GAME") {
     showGameScreen();
   }
-  const STATUS_KR = {
-    LOBBY: "대기 중",
-    IN_GAME: "게임 중",
-    ENDED: "게임 종료"
-  };
-  if ($("status")) {
-    $("status").innerText = STATUS_KR[state.status] || state.status;
+  if ($("waitingScreen").style.display !== "none") {
+    renderWaitingPlayers(state);
   }
 
   if ($("turnSeat")) {
@@ -232,6 +227,7 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
 });
 socket.on("log", ({text})=> { addLog(text); notify(); });
 socket.on("chat:append", ({nick, text})=>{
+  const chatDiv = $("waitingScreen").style.display !== "none" ? $("waitingChatLog") : logDiv;
   const line = document.createElement("div");
   line.textContent = `[채팅] ${nick}: ${text}`;
   chatDiv.appendChild(line);
@@ -585,7 +581,25 @@ function renderPlayers(players, turnSeat, hostSeat){
     root.appendChild(el);
   });
 
-  $("mySeat").innerText = (mySeat ?? "-");
+}
+
+function renderWaitingPlayers(state){
+  const list = $("waitingPlayers");
+  const entries = state.players.map(player=>{
+    const entry = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = player.nick;
+    entry.append(name);
+    if (player.seat === state.hostSeat) {
+      const badge = document.createElement("strong");
+      badge.textContent = "방장";
+      entry.append(badge);
+    }
+    return entry;
+  });
+  list.replaceChildren(...entries);
+  $("waitingPlayerCount").textContent = `${entries.length}명`;
+  $("btnStart").disabled = mySeat === null || mySeat !== state.hostSeat;
 }
 
 function renderGeneralStore(state){

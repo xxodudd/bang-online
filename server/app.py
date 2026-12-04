@@ -164,9 +164,9 @@ def public_state(code):
         players_pub.append({
             "nick": p["nick"],
             "seat": p["seat"],
-            "hp": p["hp"],
+            "hp": p.get("hp"),
             "maxHp": p.get("max_hp"),
-            "alive": p["alive"],
+            "alive": p.get("alive", True),
             "connected": p.get("connected", True),
             "revealedRole": p.get("revealedRole"),
             "character": p.get("character"),
@@ -1863,7 +1863,10 @@ def on_disconnect():
         # 로비에서는 완전 제거한다.
         if r["status"] == "LOBBY":
             r["players"].pop(pidx)
-            for i,p in enumerate(r["players"]): p["seat"] = i
+            for seat, remaining in enumerate(r["players"]):
+                if remaining["seat"] != seat:
+                    remaining["seat"] = seat
+                    socketio.emit("seat:update", {"seat": seat}, to=remaining["sid"])
 
             announce(code, f"{nick} 님이 나갔습니다.")
         else:

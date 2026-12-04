@@ -33,15 +33,30 @@
     <div class="waiting-card">
       <h1>대기방</h1>
 
-      <p>현재 방: <b id="currentRoom">-</b>
-        <button id="btnCopy">복사</button>
-      </p>
+      <div class="waiting-room-code">
+        <span>방 코드 <b id="currentRoom">-</b></span>
+        <button id="btnCopy" type="button">복사</button>
+      </div>
 
-      <p>상태: <b id="status">-</b></p>
-      <p>내 좌석: <b id="mySeat" class="muted">-</b></p>
+      <div class="waiting-content">
+        <section aria-labelledby="waitingPlayersTitle">
+          <h2 id="waitingPlayersTitle">참가자 <span id="waitingPlayerCount"></span></h2>
+          <ul id="waitingPlayers" class="waiting-players"></ul>
+        </section>
+        <section aria-labelledby="waitingChatTitle">
+          <h2 id="waitingChatTitle">대기방 채팅</h2>
+          <div id="waitingChatLog" class="waiting-chat-log" role="log" aria-labelledby="waitingChatTitle"></div>
+          <div class="chat-input-row">
+            <input id="waitingChatInput" aria-label="대기방 메시지" placeholder="메시지 입력" />
+            <button id="btnWaitingSend" type="button" class="primary">보내기</button>
+          </div>
+        </section>
+      </div>
 
-      <button id="btnStart" class="primary">게임 시작</button>
-      <button id="btnLeave" class="danger">나가기</button>
+      <div class="waiting-actions">
+        <button id="btnStart" class="primary" disabled>게임 시작</button>
+        <button id="btnLeave" type="button">나가기</button>
+      </div>
     </div>
   </section>
 
