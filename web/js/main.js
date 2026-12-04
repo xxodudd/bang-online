@@ -219,11 +219,13 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
     ? `인디언! ${indiansResponder.nick} 님 응답 대기 중${indiansResponder.connected ? "" : " (연결 끊김)"}`
     : "";
   const jesseChoosing = state.status === "IN_GAME" && state.pending === "JESSE_DRAW";
+  const kitChoosing = state.status === "IN_GAME" && state.pending === "KIT_DRAW";
   const luckyReveal = state.status === "IN_GAME" ? state.luckyReveal : null;
-  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing || !!luckyReveal;
+  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing || kitChoosing || !!luckyReveal;
   renderPlayers(state.players, state.turnSeat, state.hostSeat);
   renderPiles(state);
   renderLuckyReveal(state.players, luckyReveal);
+  renderKitDraw(state, kitChoosing);
   renderJesseDraw(state, jesseChoosing);
   renderGeneralStore(state);
   if ($("playerCount")) {
@@ -261,6 +263,7 @@ socket.on('secret:character', ({character}) => {
 });
 
 socket.on("hand:update", ({hand})=>{ renderHand(hand); });
+socket.on("draw:kit-choice", showKitChoices);
 
 socket.on("prompt:respond", ({needs})=>{ openRespondModal(needs); });
 
@@ -439,7 +442,7 @@ const CHARACTER_DETAILS = {
   EL_GRINGO: ["엘 그링고", "다른 플레이어에게 피해를 받으면 잃은 생명력 1당 그 플레이어의 손패에서 무작위로 카드 1장을 가져옵니다."],
   JESSE_JONES: ["제시 존스", "턴 시작에 거리와 관계없이 다른 생존자 한 명을 골라 손패에서 무작위로 1장을 가져오고, 두 번째 카드는 더미에서 뽑을 수 있습니다. 더미에서 두 장을 뽑아도 됩니다."],
   JOURDONNAIS: ["주르도네", "뱅!을 맞을 때 카드 1장을 펼칩니다. 하트가 나오면 공격을 피합니다."],
-  KIT_CARLSON: ["키트 칼슨", "턴 시작에 카드 3장을 뽑아 앞의 2장을 가져가고, 남은 1장을 덱 맨 위에 돌려놓습니다."],
+  KIT_CARLSON: ["키트 칼슨", "턴 시작에 카드 더미 위의 3장을 보고, 원하는 2장을 가져갑니다. 나머지 1장은 더미 맨 위에 돌려놓습니다."],
   LUCKY_DUKE: ["럭키 듀크", "판정으로 카드를 펼칠 때마다 카드 2장을 펼치고, 그중 판정에 사용할 카드 1장을 직접 선택합니다."],
   PAUL_REGRET: ["폴 리그렛", "다른 플레이어가 자신을 볼 때 거리가 1 늘어납니다."],
   PEDRO_RAMIREZ: ["페드로 라미레즈", "턴 시작에 버린 카드 더미가 있으면 맨 위 카드를 첫 카드로 가져옵니다."],
@@ -685,6 +688,59 @@ function renderLuckyReveal(players, reveal){
     cards.append(item);
   }
   panel.append(title, cards);
+}
+
+function renderKitDraw(state, choosing){
+  const panel = $("kitDraw");
+  panel.hidden = !choosing;
+  if (!choosing) {
+    panel.replaceChildren();
+    return;
+  }
+  if (panel.querySelector(".kit-draw-card")) return;
+
+  const title = document.createElement("p");
+  const player = state.players.find(p => p.seat === state.turnSeat);
+  title.textContent = `${player?.nick ?? "키트 칼슨"} 님이 가져갈 카드 두 장을 고르는 중입니다.`;
+  panel.replaceChildren(title);
+}
+
+function showKitChoices({cards, token}){
+  if (lastState.pending !== "KIT_DRAW" || mySeat !== lastState.turnSeat) return;
+  const panel = $("kitDraw");
+  const title = document.createElement("p");
+  title.textContent = "키트 칼슨 · 가져갈 카드 두 장을 선택하세요.";
+  const options = document.createElement("div");
+  options.className = "hand-area";
+  const selected = new Set();
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = "primary kit-draw-confirm";
+  confirm.textContent = "선택한 두 장 가져가기";
+  confirm.disabled = true;
+  confirm.onclick = () => socket.emit("draw:kit", { cardIds: [...selected], token });
+
+  for (const card of cards) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "pill kit-draw-card";
+    item.setAttribute("aria-pressed", "false");
+    const name = document.createElement("span");
+    name.textContent = card.name || card.type;
+    const rank = document.createElement("span");
+    rank.className = "card-rank";
+    rank.dataset.suit = card.suit;
+    rank.textContent = `${card.rank} ${CARD_SUITS[card.suit] ?? ""}`;
+    item.append(name, rank);
+    item.onclick = ()=>{
+      if (selected.has(card.id)) selected.delete(card.id);
+      else if (selected.size < 2) selected.add(card.id);
+      item.setAttribute("aria-pressed", String(selected.has(card.id)));
+      confirm.disabled = selected.size !== 2;
+    };
+    options.append(item);
+  }
+  panel.replaceChildren(title, options, confirm);
 }
 
 function renderJesseDraw(state, choosing){

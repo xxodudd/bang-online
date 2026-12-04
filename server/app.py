@@ -569,6 +569,11 @@ def clear_pending_for_removed_player(r, seat):
     pend = r.get("pending")
     if not pend:
         return
+    if pend["kind"] == "KIT_DRAW":
+        if r["status"] != "IN_GAME" or seat == pend["seat"]:
+            r["deck"].extend(reversed(pend["cards"]))
+            r["pending"] = None
+        return
     if pend["kind"] == "LUCKY_REVEAL":
         previous = pend["previous"] or {}
         if r["status"] != "IN_GAME" or seat in (pend["seat"], previous.get("attacker")):
@@ -870,22 +875,18 @@ def start_turn_draw(r, curr):
 
     if curr.get("character") == "KIT_CARLSON":
         looked = draw_n(r, 3)
+        if len(looked) == 3:
+            r["pending"] = {
+                "kind": "KIT_DRAW", "seat": curr["seat"], "cards": looked,
+                "token": secrets.token_urlsafe(12),
+            }
+            broadcast_state(r["code"])
+            send_kit_choice(curr, r["pending"])
+            return
 
-        take = looked[:2]
-        put_back = looked[2:]
-
-        curr["hand"].extend(take)
-
-        # 남은 1장은 덱 맨 위로 되돌림
-        for card in reversed(put_back):
-            r["deck"].append(card)
-
+        curr["hand"].extend(looked)
         dm_hand(curr)
-
-        announce(
-            r["code"],
-            f"{curr['nick']} 키트 칼슨 능력 발동! 카드 3장을 보고 2장을 가져갑니다."
-        )
+        announce(r["code"], f"{curr['nick']} 님이 카드 더미에서 {len(looked)}장을 가져왔습니다.")
 
     else:
         drew = []
@@ -930,6 +931,38 @@ def start_turn_draw(r, curr):
         announce(r["code"], f"{curr['nick']} 님의 차례 (카드 가져오기 단계).")
 
         broadcast_state(r["code"])
+
+def send_kit_choice(player, pending):
+    socketio.emit("draw:kit-choice", {
+        "cards": pending["cards"], "token": pending["token"],
+    }, to=player["sid"])
+
+@socketio.on("draw:kit")
+def on_kit_draw(data):
+    code, r = get_room_by_sid(request.sid)
+    if not r or r["status"] != "IN_GAME" or not ensure_my_turn(r, request.sid):
+        return
+    pending = r.get("pending") or {}
+    player = r["players"][r["turn_idx"]]
+    if (pending.get("kind") != "KIT_DRAW" or pending["seat"] != player["seat"]
+            or data.get("token") != pending["token"]):
+        return
+
+    ids = data.get("cardIds")
+    if not isinstance(ids, list) or len(ids) != 2 or any(not isinstance(value, str) for value in ids):
+        emit("error", {"message": "확인한 카드 중 두 장을 선택하세요."})
+        return
+    chosen = [card for card in pending["cards"] if card["id"] in ids]
+    if len(chosen) != 2:
+        emit("error", {"message": "서로 다른 카드 두 장을 선택하세요."})
+        return
+
+    r["pending"] = None
+    r["deck"].append(next(card for card in pending["cards"] if card["id"] not in ids))
+    player["hand"].extend(chosen)
+    dm_hand(player)
+    announce(code, f"{player['nick']} 님이 키트 칼슨 능력으로 카드 두 장을 가져왔습니다.")
+    broadcast_state(code)
 
 @socketio.on("draw:jesse")
 def on_jesse_draw(data):
@@ -1166,6 +1199,8 @@ def on_room_reconnect(data):
     pending = r.get("pending") or {}
     if pending.get("kind") == "INDIANS" and pending["queue"][:1] == [player["seat"]]:
         _prompt_next_in_queue(r)
+    elif pending.get("kind") == "KIT_DRAW" and pending["seat"] == player["seat"]:
+        send_kit_choice(player, pending)
 
 @socketio.on("game:start")
 def on_game_start():

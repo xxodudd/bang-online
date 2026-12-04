@@ -185,6 +185,15 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
 
 .hand-area .pill:hover{ border-color:#8b2a22; background:#fff5db; }
 
+.hand-area .kit-draw-card[aria-pressed="true"]{
+  outline:2px solid #8b2a22;
+  outline-offset:1px;
+  background:#f6d89f;
+}
+
+.kit-draw-confirm{ margin-top:12px; }
+.kit-draw-confirm:disabled{ opacity:.6; }
+
 .general-store-cards .pill{
   box-sizing:border-box;
   flex:0 0 106px;
