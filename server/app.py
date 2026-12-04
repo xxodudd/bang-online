@@ -1277,7 +1277,7 @@ def on_action_play(data):
         rng = weapon_range(me["board"].get("weapon"))
         dist = dist_with_modifiers(r, me, target)
         if dist > rng:
-            emit("error", {"message":f'사정거리 밖입니다. (거리 {dist}, 무기 사정거리 {rng})'}); return
+            emit("error", {"message": "사정거리 밖입니다."}); return
 
         # 카드 소모 → 버림
         used = me["hand"].pop(idx)

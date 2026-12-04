@@ -368,7 +368,7 @@ function openTargetPicker(title, candidates, onPick){
   body.innerHTML = "";
   candidates.forEach(p=>{
     const b = document.createElement("button");
-    b.textContent = `${p.nick} (좌석 ${p.seat})`;
+    b.textContent = p.nick;
     b.style.margin = "4px";
     b.onclick = ()=>{ closeModal(); onPick(p.seat); };
     body.appendChild(b);
