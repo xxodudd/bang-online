@@ -216,6 +216,7 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
   }
   renderPlayers(state.players, state.turnSeat, state.hostSeat);
   renderPiles(state);
+  renderGeneralStore(state);
   if ($("playerCount")) {
     $("playerCount").textContent = `(${state.players.length}명)`;
   }
@@ -514,6 +515,36 @@ function renderPlayers(players, turnSeat, hostSeat){
   });
 
   $("mySeat").innerText = (mySeat ?? "-");
+}
+
+function renderGeneralStore(state){
+  const panel = $("generalStore");
+  const store = state.generalStore;
+  panel.hidden = !store;
+  panel.replaceChildren();
+  if (!store) return;
+
+  const picker = state.players.find(p => p.seat === store.pickerSeat);
+  const myChoice = mySeat === store.pickerSeat;
+  const title = document.createElement("p");
+  title.textContent = myChoice
+    ? "잡화점 · 가져갈 카드를 한 장 고르세요."
+    : "잡화점 · " + (picker?.nick ?? "다음 플레이어") + " 님이 선택할 차례입니다.";
+  panel.appendChild(title);
+
+  const cards = document.createElement("div");
+  cards.className = "hand-area";
+  for (const card of store.cards) {
+    const item = document.createElement(myChoice ? "button" : "span");
+    item.className = "pill";
+    item.textContent = [card.name, card.rank, card.suit].filter(Boolean).join(" ");
+    if (myChoice) {
+      item.type = "button";
+      item.onclick = () => socket.emit("action:respond", { cardId: card.id });
+    }
+    cards.appendChild(item);
+  }
+  panel.appendChild(cards);
 }
 
 function renderPiles(state){

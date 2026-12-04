@@ -187,6 +187,7 @@ def public_state(code):
         "turnSeat": turn_seat,
         "hostSeat": host["seat"] if host else None,
         "pending": (r.get("pending") or {}).get("kind"),  # 예: 'ATTACK'
+        "generalStore": public_general_store(r),
         "deckCount": len(r.get("deck", [])),
         "topDiscard": r.get("discard", [])[-1] if r.get("discard") else None
     }
@@ -551,10 +552,28 @@ def handle_death(r, victim, alive_roles_before=None, killer=None):
 
     return check_victory(r, alive_roles_before)
 
+def public_general_store(r):
+    pending = r.get("pending") or {}
+    if r.get("status") == "IN_GAME" and pending.get("kind") == "GENERAL_STORE":
+        return {"cards": pending["cards"], "pickerSeat": pending["queue"][0]}
+    return None
+
+def finish_general_store_if_needed(r, cancel=False):
+    pending = r["pending"]
+    if cancel or not pending["queue"] or not pending["cards"]:
+        discard_cards(r, pending["cards"])
+        r["pending"] = None
+
 def clear_pending_for_removed_player(r, seat):
     """강제 퇴장한 플레이어가 관련된 응답 대기를 정리한다."""
     pend = r.get("pending")
     if not pend:
+        return
+    if pend["kind"] == "GENERAL_STORE":
+        pend["queue"] = [queued for queued in pend["queue"] if queued != seat]
+        finish_general_store_if_needed(
+            r, cancel=r["status"] != "IN_GAME" or seat == pend["owner"]
+        )
         return
     if r.get("status") != "IN_GAME":
         r["pending"] = None
@@ -1377,32 +1396,21 @@ def on_action_play(data):
 
     elif ctype == "GENERAL_STORE":
         used = me["hand"].pop(idx)
+        opened = draw_n(r, len(alive_players(r)))
         discard_cards(r, [used])
         dm_hand(me)
 
-        alive = alive_players(r)
-        opened = draw_n(r, len(alive))
-
-        # 사용한 사람부터 시계방향 순서
-        ordered = []
-        start = me["seat"]
-        n = len(r["players"])
-
-        i = start
-        while len(ordered) < len(alive):
-            p = r["players"][i]
-            if p["alive"]:
-                ordered.append(p)
-            i = (i + 1) % n
-
-        for p, card in zip(ordered, opened):
-            p["hand"].append(card)
-            dm_hand(p)
-
-        card_names = ", ".join([c["name"] for c in opened])
-        announce(code, f"{me['nick']} 잡화점! 공개된 카드: {card_names}")
-        announce(code, "잡화점 카드를 시계방향으로 자동 지급했습니다.")
-
+        players = r["players"]
+        start = r["turn_idx"]
+        ordered = players[start:] + players[:start]
+        r["pending"] = {
+            "kind": "GENERAL_STORE",
+            "owner": me["seat"],
+            "queue": [p["seat"] for p in ordered if p["alive"]],
+            "cards": opened,
+        }
+        announce(code, f"{me['nick']} 잡화점! 시계방향으로 공개 카드를 선택합니다.")
+        finish_general_store_if_needed(r)
         broadcast_state(code)
 
     elif ctype == "PANIC":
@@ -1691,6 +1699,23 @@ def on_action_respond(data):
 
     kind = pend.get("kind")
     card_id = data.get("cardId")
+
+    if kind == "GENERAL_STORE":
+        player = get_player_by_sid(r, request.sid)
+        if not player or not player["alive"] or player["seat"] != pend["queue"][0]:
+            emit("error", {"message": "잡화점 카드를 선택할 차례가 아닙니다."})
+            return
+        for index, card in enumerate(pend["cards"]):
+            if card["id"] == card_id:
+                player["hand"].append(pend["cards"].pop(index))
+                pend["queue"].pop(0)
+                finish_general_store_if_needed(r)
+                dm_hand(player)
+                announce(code, f"{player['nick']} 님이 잡화점에서 {card['name']} 카드를 골랐습니다.")
+                broadcast_state(code)
+                return
+        emit("error", {"message": "남아 있는 공개 카드 중 하나를 선택하세요."})
+        return
 
     # 1. 일반 공격 / 뱅 / 기관총류 단일 공격 응답
     if kind == "ATTACK":
