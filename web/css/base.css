@@ -184,6 +184,19 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
 }
 
 .hand-area .pill:hover{ border-color:#8b2a22; background:#fff5db; }
+
+.general-store-cards .pill{
+  box-sizing:border-box;
+  flex:0 0 106px;
+  width:106px;
+  height:76px;
+  justify-content:center;
+  padding:8px;
+  font-family:inherit;
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+
 .card-rank{ font-family:Georgia, serif; }
 .card-rank[data-suit="heart"],
 .card-rank[data-suit="diamond"]{ color:#a22e23; }

@@ -706,7 +706,7 @@ function renderGeneralStore(state){
   panel.appendChild(title);
 
   const cards = document.createElement("div");
-  cards.className = "hand-area";
+  cards.className = "hand-area general-store-cards";
   for (const card of store.cards) {
     const item = document.createElement(myChoice ? "button" : "span");
     item.className = "pill";
