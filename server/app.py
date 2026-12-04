@@ -644,6 +644,8 @@ def _prompt_next_in_queue(r):
     pend = r.get("pending") or {}
     if not pend or not pend.get("queue"):
         r["pending"] = None
+        if r["status"] == "IN_GAME" and not r["players"][r["turn_idx"]]["alive"]:
+            start_turn(r)
         broadcast_state(r["code"])
         return
 
@@ -1503,11 +1505,11 @@ def on_action_play(data):
         broadcast_state(code)
 
     elif ctype == "INDIANS":
-        # 나 외 전원이 BANG 없으면 피해1
+        # 낸 플레이어가 먼저 응수하고, 나머지 생존자가 이어서 응수한다.
         used = me["hand"].pop(idx); discard_cards(r, [used]); dm_hand(me)
-        victims = [p["seat"] for p in alive_players(r) if p["sid"] != me["sid"]]
-        set_pending_queue(r, "INDIANS", me["seat"], victims, "BANG")
+        victims = [me["seat"]] + [p["seat"] for p in alive_players(r) if p is not me]
         announce(code, f"{me['nick']} ▶ 인디언! (모두 BANG으로 응수하거나 피해 1)")
+        set_pending_queue(r, "INDIANS", me["seat"], victims, "BANG")
         broadcast_state(code)
 
     elif ctype == "GATLING":
