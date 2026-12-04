@@ -209,22 +209,12 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
   margin-bottom:10px;
 }
 
-.lobby-row{
-  display:flex;
-  gap:8px;
-  margin-bottom:10px;
-}
-
-.lobby-row .lobby-input{
-  margin-bottom:0;
-  flex:1;
-}
-
 .lobby-card button{
   min-height:38px;
 }
 
-.lobby-card > button{
+.lobby-card > .primary{
+  display:block;
   width:100%;
   margin-bottom:10px;
 }
