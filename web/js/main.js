@@ -467,6 +467,17 @@ function createCharacterProfile(player){
   return button;
 }
 
+function renderHealth(hp, maxHp){
+  if (!Number.isInteger(hp) || !Number.isInteger(maxHp) || maxHp < 1) {
+    return `<span class="player-health" aria-label="체력 정보 없음">—</span>`;
+  }
+
+  const filled = Math.max(0, Math.min(hp, maxHp));
+  return `<span class="player-health" role="img" aria-label="체력 ${filled}/${maxHp}">
+    <span class="heart-filled" aria-hidden="true">${"♥︎".repeat(filled)}</span><span class="heart-empty" aria-hidden="true">${"♡".repeat(maxHp - filled)}</span>
+  </span>`;
+}
+
 // ---------------- UI helpers ----------------
 function renderPlayers(players, turnSeat, hostSeat){
   const root = $("players");
@@ -550,7 +561,7 @@ function renderPlayers(players, turnSeat, hostSeat){
 
     el.innerHTML = `
       <b>${escapeHtml(p.nick)}</b><br/>
-      HP ${p.hp}/${p.maxHp ?? "?"}<br/>
+      ${renderHealth(p.hp, p.maxHp)}<br/>
       손패 ${p.handCount ?? "?"}장
       ${roleText}
       ${connectionText}

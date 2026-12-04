@@ -136,6 +136,19 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
   text-align:center;
 }
 
+.player-health{
+  display:inline-block;
+  font-family:"Segoe UI Symbol", sans-serif;
+  font-size:18px;
+  line-height:1.2;
+  letter-spacing:2px;
+  white-space:nowrap;
+  color:#65534b;
+}
+
+.player-health .heart-filled{ color:#a92d29; }
+.player-health .heart-empty{ color:#796458; }
+
 .character-profile{
   display:flex;
   align-items:center;
