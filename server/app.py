@@ -193,6 +193,8 @@ def public_state(code):
         if pending.get("kind") == "LUCKY_REVEAL" else None,
         "beerRescue": {key: pending[key] for key in ("seat", "needed", "token")}
         if pending.get("kind") == "BEER_RESCUE" else None,
+        "deckDraw": {key: pending[key] for key in ("remaining", "source", "token")}
+        if pending.get("kind") == "DECK_DRAW" else None,
         "generalStore": public_general_store(r),
         "deckCount": len(r.get("deck", [])),
         "topDiscard": r.get("discard", [])[-1] if r.get("discard") else None
@@ -201,8 +203,11 @@ def public_state(code):
 def broadcast_state(code):
     socketio.emit("room:update", public_state(code), room=code)
 
-def dm_hand(p):
-    socketio.emit("hand:update", {"hand": p["hand"]}, to=p["sid"])
+def dm_hand(p, draw=None):
+    payload = {"hand": p["hand"]}
+    if draw:
+        payload["draw"] = draw
+    socketio.emit("hand:update", payload, to=p["sid"])
 
 def dm_role(p):
     socketio.emit("secret:role", {"role": p["role"]}, to=p["sid"])
@@ -596,7 +601,7 @@ def clear_pending_for_removed_player(r, seat):
 
     kind = pend.get("kind")
 
-    if kind == "JESSE_DRAW" and r["players"][r["turn_idx"]]["seat"] == seat:
+    if kind in ("JESSE_DRAW", "DECK_DRAW") and r["players"][r["turn_idx"]]["seat"] == seat:
         r["pending"] = None
         return
 
@@ -922,49 +927,50 @@ def start_turn_draw(r, curr):
         dm_hand(curr)
         announce(r["code"], f"{curr['nick']} 님이 카드 더미에서 {len(looked)}장을 가져왔습니다.")
 
+        return broadcast_state(r["code"])
+
+    begin_deck_draw(r, curr, 2)
+
+def begin_deck_draw(r, player, remaining, drawn=0):
+    from_discard = player.get("character") == "PEDRO_RAMIREZ" and drawn == 0 and r["discard"]
+    if remaining > 0 and (from_discard or r["deck"] or len(r["discard"]) > 1):
+        r["pending"] = {
+            "kind": "DECK_DRAW", "remaining": remaining, "drawn": drawn,
+            "source": "discard" if from_discard else "deck", "token": secrets.token_urlsafe(12),
+        }
     else:
-        drew = []
+        r["pending"] = None
+    broadcast_state(r["code"])
 
-        # 페드로 라미레즈: 첫 카드 discard에서 가져오기
-        if curr.get("character") == "PEDRO_RAMIREZ" and r["discard"]:
-            first = r["discard"].pop()
-            drew.append(first)
+@socketio.on("draw:deck")
+def on_deck_draw(data):
+    code, r = get_room_by_sid(request.sid)
+    if not r or r["status"] != "IN_GAME" or not ensure_my_turn(r, request.sid):
+        return
+    pending = r.get("pending") or {}
+    if pending.get("kind") != "DECK_DRAW" or pending["token"] != data.get("token"):
+        return
 
-            announce(
-                r["code"],
-                f"{curr['nick']} 페드로 능력 발동! 버린 카드 더미에서 카드 1장 획득"
-            )
-        else:
-            first = draw_one(r)
-            if first:
-                drew.append(first)
+    pending["token"] = secrets.token_urlsafe(12)
+    player = r["players"][r["turn_idx"]]
+    source = pending["source"]
+    card = r["discard"].pop() if source == "discard" and r["discard"] else draw_one(r)
+    if not card:
+        return begin_deck_draw(r, player, 0)
 
-        # 두 번째 카드는 항상 덱에서
-        second = draw_one(r)
-        if second:
-            drew.append(second)
+    player["hand"].append(card)
+    drawn = pending["drawn"] + 1
+    remaining = pending["remaining"] - 1
+    if source == "discard":
+        announce(code, f"{player['nick']} 님이 버린 더미에서 첫 카드를 가져왔습니다.")
+    if player.get("character") == "BLACK_JACK" and drawn == 2:
+        announce(code, f"{player['nick']} 블랙 잭 능력: 두 번째 카드 공개 ({card['name']} / {card['rank']} {card['suit']})")
+        if card["suit"] in ("heart", "diamond"):
+            remaining += 1
+            announce(code, f"{player['nick']} 님이 카드 한 장을 더 뽑을 수 있습니다.")
 
-        curr["hand"].extend(drew)
-
-        # 🔥 블랙 잭 처리 그대로 유지
-        if curr.get("character") == "BLACK_JACK" and len(drew) >= 2:
-            second_card = drew[1]
-
-            announce(
-                r["code"],
-                f"{curr['nick']} 블랙 잭 능력: 두 번째 카드 공개 "
-                f"({second_card['name']} / {second_card['rank']} {second_card['suit']})"
-            )
-
-            if second_card.get("suit") in ("heart", "diamond"):
-                bonus = draw_n(r, 1)
-                curr["hand"].extend(bonus)
-                announce(r["code"], f"{curr['nick']} 블랙 잭 능력 발동! 추가 카드 1장 드로우")
-
-        dm_hand(curr)
-        announce(r["code"], f"{curr['nick']} 님의 차례 (카드 가져오기 단계).")
-
-        broadcast_state(r["code"])
+    dm_hand(player, {"cardId": card["id"], "source": source})
+    begin_deck_draw(r, player, remaining, drawn)
 
 def send_kit_choice(player, pending):
     socketio.emit("draw:kit-choice", {
@@ -1009,9 +1015,7 @@ def on_jesse_draw(data):
     curr = r["players"][r["turn_idx"]]
     target_seat = data.get("targetSeat")
     if target_seat is None:
-        r["pending"] = None
-        curr["hand"].extend(draw_n(r, 2))
-        announce(code, f"{curr['nick']} 님이 카드 더미에서 2장을 뽑았습니다.")
+        return begin_deck_draw(r, curr, 2)
     else:
         target = next((p for p in alive_players(r) if p["seat"] == target_seat), None)
         if not target or target is curr or not target["hand"]:
@@ -1020,13 +1024,12 @@ def on_jesse_draw(data):
 
         r["pending"] = None
         curr["hand"].append(target["hand"].pop(random.randrange(len(target["hand"]))))
-        curr["hand"].extend(draw_n(r, 1))
         dm_hand(target)
         check_suzy(r, target)
-        announce(code, f"{curr['nick']} 님이 {target['nick']}의 손패 1장과 더미에서 카드 1장을 가져왔습니다.")
+        announce(code, f"{curr['nick']} 님이 {target['nick']}의 손패에서 첫 카드를 가져왔습니다.")
 
     dm_hand(curr)
-    broadcast_state(code)
+    begin_deck_draw(r, curr, 1, drawn=1)
 
 def ensure_my_turn(r, sid):
     curr = r["players"][r["turn_idx"]]

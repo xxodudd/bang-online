@@ -222,7 +222,7 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
   const kitChoosing = state.status === "IN_GAME" && state.pending === "KIT_DRAW";
   const luckyReveal = state.status === "IN_GAME" ? state.luckyReveal : null;
   const beerRescue = state.status === "IN_GAME" ? state.beerRescue : null;
-  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing || kitChoosing || !!luckyReveal || !!beerRescue;
+  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing || kitChoosing || !!luckyReveal || !!beerRescue || !!state.deckDraw;
   renderPlayers(state.players, state.turnSeat, state.hostSeat);
   renderPiles(state);
   renderBeerRescue(state.players, beerRescue);
@@ -264,7 +264,11 @@ socket.on('secret:character', ({character}) => {
   window.myCharacter = character;
 });
 
-socket.on("hand:update", ({hand})=>{ renderHand(hand); });
+socket.on("hand:update", ({hand, draw})=>{
+  const pile = draw && $("pileArea").querySelector(draw.source === "discard" ? ".discard-pile" : ".deck-pile");
+  renderHand(hand);
+  if (pile) animateDraw(pile, draw.cardId);
+});
 socket.on("draw:kit-choice", showKitChoices);
 
 socket.on("prompt:respond", ({needs})=>{ openRespondModal(needs); });
@@ -860,22 +864,63 @@ function renderPiles(state){
 
   const top = state.topDiscard;
   const suit = top && Object.hasOwn(CARD_SUITS, top.suit) ? top.suit : "";
+  const draw = state.status === "IN_GAME" && state.turnSeat === mySeat ? state.deckDraw : null;
+  const deckTag = draw?.source === "deck" ? "button" : "div";
+  const discardTag = draw?.source === "discard" ? "button" : "div";
+  const drawHint = draw ? `<small class="draw-hint">한 장 뽑기 · ${draw.remaining}장 남음</small>` : "";
 
   root.innerHTML = `
-    <div class="card deck-pile">
+    <${deckTag} class="card deck-pile">
       <b>카드 더미</b><br/>
       남은 카드: ${state.deckCount ?? 0}장
-    </div>
+      ${deckTag === "button" ? drawHint : ""}
+    </${deckTag}>
 
-    <div class="card discard-pile">
+    <${discardTag} class="card discard-pile">
       <b>버린 더미</b><br/>
       ${
         top
           ? `${escapeHtml(top.name || top.type)}<br/><span class="card-rank" data-suit="${suit}">${escapeHtml(top.rank || "")} ${CARD_SUITS[suit] ?? ""}</span>`
           : `<span class="muted">비어 있음</span>`
       }
-    </div>
+      ${discardTag === "button" ? drawHint : ""}
+    </${discardTag}>
   `;
+  const pileButton = root.querySelector("button");
+  if (pileButton) {
+    pileButton.type = "button";
+    pileButton.onclick = () => {
+      pileButton.disabled = true;
+      socket.emit("draw:deck", { token: draw.token });
+    };
+  }
+}
+
+function animateDraw(pile, cardId){
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const handCard = [...$("handArea").children].find(card => card.dataset.cardId === cardId);
+  if (!handCard) return;
+
+  const from = pile.getBoundingClientRect();
+  const to = handCard.getBoundingClientRect();
+  const flight = document.createElement("div");
+  flight.className = "draw-flight";
+  flight.setAttribute("aria-hidden", "true");
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  flight.style.left = `${x}px`;
+  flight.style.top = `${y}px`;
+  document.body.append(flight);
+
+  const dx = to.x + to.width / 2 - x;
+  const dy = to.y + to.height / 2 - y;
+  const duration = 320;
+  const move = flight.animate([
+    { transform: "translate(-50%, -50%) rotate(-12deg)", opacity: 1 },
+    { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) rotate(8deg)`, opacity: 0 },
+  ], { duration, easing: "ease-in-out" });
+  move.onfinish = move.oncancel = () => flight.remove();
+  handCard.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 130, delay: duration - 100, fill: "backwards" });
 }
 
 function addLog(text){
