@@ -324,11 +324,17 @@ function onPlayCard(card){
     });
     return;
   }
-  else if (type === "PANIC"){ // 강탈: 거리1 (서버가 거리검증)
-    const candidates = (lastState.players || []).filter(p => p.seat !== mySeat && p.alive);
-    if(!candidates.length) return alert("유효한 대상이 없습니다.");
-    openTargetPicker("강탈 대상 선택", candidates, (seat)=>{
-      socket.emit("action:play", { cardId: card.id, targetSeat: seat });
+  else if (type === "PANIC" || type === "CATBALOU"){
+    const name = type === "PANIC" ? "강탈!" : "캣 벌로우";
+    const candidates = lastState.players.filter(p => p.seat !== mySeat && p.alive && cardRemovalChoices(p).length);
+    if (!candidates.length) return alert("선택할 카드가 있는 상대가 없습니다.");
+    openTargetPicker(`${name} 대상 선택`, candidates, (seat)=>{
+      const target = lastState.players.find(p => p.seat === seat && p.alive);
+      const choices = target ? cardRemovalChoices(target) : [];
+      if (!choices.length) return alert("대상에게 선택할 카드가 없습니다.");
+      openChoicePicker(`${target.nick}의 카드 선택`, choices, (slot)=>{
+        socket.emit("action:play", { cardId: card.id, targetSeat: seat, targetSlot: slot });
+      });
     });
     return;
   }
@@ -348,14 +354,6 @@ function onPlayCard(card){
     socket.emit("action:play", { cardId: card.id });
     return;
   }
-  else if (type === "CATBALOU"){ // 캣 벌로우: 무제한 거리
-    const candidates = (lastState.players || []).filter(p => p.seat !== mySeat && p.alive);
-    if(!candidates.length) return alert("유효한 대상이 없습니다.");
-    openTargetPicker("캣 벌로우 대상 선택", candidates, (seat)=>{
-      socket.emit("action:play", { cardId: card.id, targetSeat: seat });
-    });
-    return;
-  }
   else if (type === "JAIL"){
     const candidates = (lastState.players || []).filter(p => p.seat !== mySeat && p.alive);
     if(!candidates.length) return alert("유효한 대상이 없습니다.");
@@ -370,14 +368,18 @@ function onPlayCard(card){
 }    
 
 function openTargetPicker(title, candidates, onPick){
+  openChoicePicker(title, candidates.map(p => [p.nick, p.seat]), onPick);
+}
+
+function openChoicePicker(title, choices, onPick){
   const body = $("modalBody");
   $("modalTitle").textContent = title;
   body.innerHTML = "";
-  candidates.forEach(p=>{
+  choices.forEach(([label, value])=>{
     const b = document.createElement("button");
-    b.textContent = p.nick;
+    b.textContent = label;
     b.style.margin = "4px";
-    b.onclick = ()=>{ closeModal(); onPick(p.seat); };
+    b.onclick = ()=>{ closeModal(); onPick(value); };
     body.appendChild(b);
   });
   openModal();
@@ -511,17 +513,28 @@ const EQUIPMENT_DETAILS = {
   winchester: ["윈체스터", "사정거리 5 이내의 플레이어에게 뱅!을 사용할 수 있습니다."],
 };
 
+function equipmentSlots(board){
+  const slots = [["weapon", board.weapon?.toLowerCase()]];
+  slots.push(...["barrel", "mustang", "scope", "jail", "dynamite"]
+    .filter(key => board[key]).map(key => [key, key]));
+  return slots.filter(([, key]) => Object.hasOwn(EQUIPMENT_DETAILS, key));
+}
+
+function cardRemovalChoices(player){
+  const choices = equipmentSlots(player.board || {}).map(([slot, key]) => [EQUIPMENT_DETAILS[key][0], slot]);
+  if (player.handCount > 0) choices.unshift(["손패 1장 (무작위)", "hand"]);
+  return choices;
+}
+
 function createEquipmentCards(board){
-  const equipped = [board.weapon?.toLowerCase()];
-  equipped.push(...["barrel", "mustang", "scope", "jail", "dynamite"].filter(key => board[key]));
-  const cards = equipped.filter(key => Object.hasOwn(EQUIPMENT_DETAILS, key));
+  const cards = equipmentSlots(board);
   if (!cards.length) return null;
 
   const group = document.createElement("div");
   group.className = "equipment-cards";
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", "장착 카드");
-  for (const key of cards) {
+  for (const [, key] of cards) {
     const [name, description] = EQUIPMENT_DETAILS[key];
     const imageUrl = `assets/equipment/${key}.webp`;
     const button = document.createElement("button");

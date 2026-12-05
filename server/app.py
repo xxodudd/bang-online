@@ -421,6 +421,7 @@ def assign_characters_and_setup(r):
             "mustang": False,    # 다른 사람이 나를 볼 때 +1
             "scope": False       # 내가 남을 볼 때 -1
         }
+        p["board_cards"] = {}
         p["bang_used"] = False
         p["alive"] = True
     return True, None
@@ -492,17 +493,7 @@ def handle_death(r, victim, alive_roles_before=None, killer=None):
         gained.extend(victim["hand"])
         victim["hand"] = []
 
-        # 장착 카드 획득: 현재 board는 실제 카드 객체가 아니므로 가상 카드로 생성
-        for slot, proto in list_board_slots(victim):
-            if slot == "weapon" and proto.get("weapon") == "Colt45":
-                continue
-
-            gained.append({
-                "id": f"SYN-VULTURE-{proto['type']}-{random.randint(1000,9999)}",
-                **proto
-            })
-
-            remove_board_slot(victim, slot)
+        gained.extend(take_board_card(victim, slot, card) for slot, card in list_board_slots(victim))
 
         if gained:
             vulture_sam["hand"].extend(gained)
@@ -522,7 +513,7 @@ def handle_death(r, victim, alive_roles_before=None, killer=None):
 
     # --- 보안관이 부관 처치 패널티 ---
     if killer and killer["role"] == "SHERIFF" and victim["role"] == "DEPUTY":
-        discard_cards(r, killer["hand"])
+        discard_cards(r, killer["hand"] + [take_board_card(killer, slot, card) for slot, card in list_board_slots(killer)])
         killer["hand"] = []
         dm_hand(killer)
 
@@ -538,7 +529,7 @@ def handle_death(r, victim, alive_roles_before=None, killer=None):
         announce(r["code"], f"{killer['nick']} 부관 오살! 모든 카드 및 장착물 제거")
 
     # --- 사망자 카드 정리 ---
-    discard_cards(r, victim["hand"])
+    discard_cards(r, victim["hand"] + [take_board_card(victim, slot, card) for slot, card in list_board_slots(victim)])
     victim["hand"] = []
 
     victim["board"] = {
@@ -776,8 +767,9 @@ def apply_damage(r, target, amount, source=None):
     return False
 
 def resolve_dynamite(r, curr, revealed):
+    card = take_board_card(curr, "dynamite", {"type": "DYNAMITE", "name": "다이너마이트"})
     if is_dynamite_explode(revealed):
-        curr["board"]["dynamite"] = False
+        discard_cards(r, [card])
         announce(
             r["code"],
             f"💥 다이너마이트 폭발! {curr['nick']} 피해 3 "
@@ -787,8 +779,7 @@ def resolve_dynamite(r, curr, revealed):
         return True
 
     left_idx = next_alive_left(r, curr["seat"])
-    curr["board"]["dynamite"] = False
-    r["players"][left_idx]["board"]["dynamite"] = True
+    place_board_card(r["players"][left_idx], "dynamite", card)
 
     if revealed:
         announce(
@@ -807,7 +798,7 @@ def resolve_dynamite(r, curr, revealed):
     return True
 
 def resolve_jail(r, curr, revealed):
-    curr["board"]["jail"] = False
+    discard_cards(r, [take_board_card(curr, "jail", {"type": "JAIL", "name": "감옥"})])
 
     if is_heart(revealed):
         announce(
@@ -1017,12 +1008,6 @@ def can_use_as(card, desired_type, player):
     return False
 
 # ---------- Steal/Discard helpers (강탈/캣벌로우) ----------
-def random_hand_card(p):
-    if not p["hand"]:
-        return None
-    i = random.randrange(len(p["hand"]))
-    return i, p["hand"][i]
-
 def list_board_slots(p):
     # 훔치기/버리기 대상이 될 수 있는 장착물 목록(현재 켜진 것만)
     slots = []
@@ -1032,17 +1017,18 @@ def list_board_slots(p):
     wep = p["board"].get("weapon") or "Colt45"
     if wep and wep != "Colt45":
         slots.append(("weapon", {"type":"WEAPON","name":wep,"weapon":wep}))
-    # 감옥/다이너마이트는 '버리기'만 가능(훔쳐서 손패로 가지지 않음)
     if p["board"].get("jail"):      slots.append(("jail", {"type":"JAIL","name":"JAIL"}))
     if p["board"].get("dynamite"):  slots.append(("dynamite", {"type":"DYNAMITE","name":"DYNAMITE"}))
     return slots
 
-def remove_board_slot(p, slot):
-    # slot: 'barrel'|'mustang'|'scope'|'weapon'|'jail'|'dynamite'
-    if slot == "weapon":
-        p["board"]["weapon"] = "Colt45"
-    else:
-        p["board"][slot] = False
+def place_board_card(p, slot, card):
+    p["board"][slot] = card["weapon"] if slot == "weapon" else True
+    p.setdefault("board_cards", {})[slot] = card
+
+def take_board_card(p, slot, fallback):
+    p["board"][slot] = "Colt45" if slot == "weapon" else False
+    card = p.get("board_cards", {}).pop(slot, None)
+    return card if card is not None else {"id": f"SYN-{secrets.token_hex(8)}", "rank": "?", "suit": "", **fallback}
 
 # =========================
 # 소켓 이벤트
@@ -1432,81 +1418,41 @@ def on_action_play(data):
         finish_general_store_if_needed(r)
         broadcast_state(code)
 
-    elif ctype == "PANIC":
-        # 강탈: 거리 1 이내 대상 지정 필수
-        tgt_seat = data.get("targetSeat")
-        if tgt_seat is None:
-            emit("error", {"message":"강탈 대상이 필요합니다."}); return
-        targets = [p for p in alive_players(r) if p["seat"] == tgt_seat]
-        if not targets:
-            emit("error", {"message":"대상이 유효하지 않습니다."}); return
-        target = targets[0]
-        # 거리 1(보정 포함)
-        if dist_with_modifiers(r, me, target) > 1:
-            emit("error", {"message":"강탈은 거리 1에서만 사용할 수 있습니다."}); return
-        
-        # 사용 카드 소모 → 버림
-        used = me["hand"].pop(idx); discard_cards(r, [used]); dm_hand(me)
+    elif ctype in ("PANIC", "CATBALOU"):
+        target = next((p for p in alive_players(r) if p is not me and p["seat"] == data.get("targetSeat")), None)
+        if not target:
+            emit("error", {"message": "다른 생존자를 선택하세요."})
+            return
+        if ctype == "PANIC" and dist_with_modifiers(r, me, target) > 1:
+            emit("error", {"message": "강탈은 거리 1에서만 사용할 수 있습니다."})
+            return
 
-        # 우선 손패에서 무작위 훔치기, 없으면 보드 장착물 일부를 훔칠 수 있음(무기/술통/야생마/조준경)
-        picked = random_hand_card(target)
-        if picked is not None:
-            ti, tcard = picked
-            taken = target["hand"].pop(ti)
-            dm_hand(target)
-            me["hand"].append(taken)
-            dm_hand(me)
-            announce(code, f"{me['nick']} ▶ {target['nick']} : 강탈! (손패 1장 훔침)")
+        slot = data.get("targetSlot")
+        if slot == "hand":
+            if not target["hand"]:
+                emit("error", {"message": "대상의 손패가 비어 있습니다."})
+                return
+            selected = target["hand"].pop(random.randrange(len(target["hand"])))
+            label = "손패 1장"
         else:
-            slots = [s for s in list_board_slots(target) if s[0] in ("weapon","barrel","mustang","scope")]
-            if not slots:
-                announce(code, f"{me['nick']} ▶ {target['nick']} : 강탈! (훔칠 카드가 없습니다)")
-            else:
-                slot, proto = random.choice(slots)
-                # 보드에서 제거하고 동등 카드(프로토) 손패로 획득
-                remove_board_slot(target, slot)
-                me["hand"].append({
-                    "id": f"SYN-{proto['type']}-{random.randint(1000,9999)}",
-                    **proto
-                })
-                dm_hand(me)
-                announce(code, f"{me['nick']} ▶ {target['nick']} : 강탈! ({slot} 장착물 훔침)")
-        broadcast_state(code)
+            option = next((option for option in list_board_slots(target) if option[0] == slot), None)
+            if not option:
+                emit("error", {"message": "대상의 손패 또는 앞에 놓인 카드 한 장을 선택하세요."})
+                return
+            selected = take_board_card(target, *option)
+            label = selected["name"]
 
-    elif ctype == "CATBALOU":
-        # 캣 벌로우: 거리 제한 없음, 대상 카드 1장 '버리기'
-        tgt_seat = data.get("targetSeat")
-        if tgt_seat is None:
-            emit("error", {"message":"캣 벌로우 대상이 필요합니다."}); return
-        targets = [p for p in alive_players(r) if p["seat"] == tgt_seat]
-        if not targets:
-            emit("error", {"message":"대상이 유효하지 않습니다."}); return
-        target = targets[0]
-
-        # 사용 카드 소모 → 버림
-        used = me["hand"].pop(idx); discard_cards(r, [used]); dm_hand(me)
-
-        # 우선 손패에서 무작위 버림, 없으면 보드 장착물 제거(무기/술통/야생마/조준경/감옥/다이너)
-        picked = random_hand_card(target)
-        if picked is not None:
-            ti, tcard = picked
-            thrown = target["hand"].pop(ti)
-            discard_cards(r, [thrown])
-            dm_hand(target)
-            announce(code, f"{me['nick']} ▶ {target['nick']} : 캣 벌로우 (손패 1장 버림)")
+        discard_cards(r, [me["hand"].pop(idx)])
+        if ctype == "PANIC":
+            me["hand"].append(selected)
+            announce(code, f"{me['nick']} ▶ {target['nick']} : 강탈! ({label} 가져옴)")
         else:
-            slots = list_board_slots(target)
-            if not slots:
-                announce(code, f"{me['nick']} ▶ {target['nick']} : 캣 벌로우 (버릴 카드가 없습니다)")
-            else:
-                slot, proto = random.choice(slots)
-                remove_board_slot(target, slot)
-                # 버려진 더미에 '프로토'를 가상 카드로 기록(이름만 남김)
-                discard_cards(r, [{
-                    "id": f"SYN-DISCARD-{proto['type']}-{random.randint(1000,9999)}",
-                    **proto
-                }])
-                announce(code, f"{me['nick']} ▶ {target['nick']} : 캣 벌로우 ({slot} 제거)")
+            discard_cards(r, [selected])
+            announce(code, f"{me['nick']} ▶ {target['nick']} : 캣 벌로우 ({label} 버림)")
+        if slot == "hand":
+            dm_hand(target)
+            check_suzy(r, target)
+        dm_hand(me)
         broadcast_state(code)
 
     elif ctype == "DUEL":
@@ -1544,7 +1490,9 @@ def on_action_play(data):
         used = me["hand"].pop(idx)
         dm_hand(me)
         old = me["board"].get("weapon") or "Colt45"
-        me["board"]["weapon"] = weapon
+        if old != "Colt45":
+            discard_cards(r, [take_board_card(me, "weapon", {"type": "WEAPON", "name": old, "weapon": old})])
+        place_board_card(me, "weapon", used)
         announce(code, f"{me['nick']} 🔫 무기 교체: {old} → {weapon}")
         broadcast_state(code)
 
@@ -1553,7 +1501,7 @@ def on_action_play(data):
             emit("error", {"message":"이미 야생마를 장착했습니다."}); return
         used = me["hand"].pop(idx)
         dm_hand(me)
-        me["board"]["mustang"] = True
+        place_board_card(me, "mustang", used)
         announce(code, f"{me['nick']} 🐎 야생마 장착(+1 상대가 나를 볼 때 거리)")
         broadcast_state(code)
 
@@ -1562,7 +1510,7 @@ def on_action_play(data):
             emit("error", {"message":"이미 조준경을 장착했습니다."}); return
         used = me["hand"].pop(idx)
         dm_hand(me)
-        me["board"]["scope"] = True
+        place_board_card(me, "scope", used)
         announce(code, f"{me['nick']} 🔭 조준경 장착(-1 내가 남을 볼 때 거리)")
         broadcast_state(code)
 
@@ -1572,7 +1520,7 @@ def on_action_play(data):
             emit("error", {"message":"이미 술통을 장착 중입니다."}); return
         used = me["hand"].pop(idx)
         dm_hand(me)
-        me["board"]["barrel"] = True
+        place_board_card(me, "barrel", used)
         announce(code, f"{me['nick']} 🍺 술통 장착.")
         broadcast_state(code)
 
@@ -1591,7 +1539,7 @@ def on_action_play(data):
         
         used = me["hand"].pop(idx)
         dm_hand(me)
-        target["board"]["jail"] = True
+        place_board_card(target, "jail", used)
         announce(code, f"{target['nick']} 🔒 감옥에 수감되었습니다. (턴 시작 시 판정)")
         broadcast_state(code)
 
@@ -1601,7 +1549,7 @@ def on_action_play(data):
             emit("error", {"message":"이미 다이너마이트가 테이블에 있습니다."}); return
         used = me["hand"].pop(idx)
         dm_hand(me)
-        me["board"]["dynamite"] = True
+        place_board_card(me, "dynamite", used)
         announce(code, f"{me['nick']} 🧨 다이너마이트를 내려놓았습니다. (다음 내 턴부터 판정)")
         broadcast_state(code)
 
