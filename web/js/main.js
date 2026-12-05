@@ -221,9 +221,11 @@ socket.on("room:update", (state)=>{ lastState = state || lastState;
   const jesseChoosing = state.status === "IN_GAME" && state.pending === "JESSE_DRAW";
   const kitChoosing = state.status === "IN_GAME" && state.pending === "KIT_DRAW";
   const luckyReveal = state.status === "IN_GAME" ? state.luckyReveal : null;
-  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing || kitChoosing || !!luckyReveal;
+  const beerRescue = state.status === "IN_GAME" ? state.beerRescue : null;
+  $("btnEndTurn").disabled = !!indiansResponder || jesseChoosing || kitChoosing || !!luckyReveal || !!beerRescue;
   renderPlayers(state.players, state.turnSeat, state.hostSeat);
   renderPiles(state);
+  renderBeerRescue(state.players, beerRescue);
   renderLuckyReveal(state.players, luckyReveal);
   renderKitDraw(state, kitChoosing);
   renderJesseDraw(state, jesseChoosing);
@@ -673,6 +675,39 @@ function renderWaitingPlayers(state){
   list.replaceChildren(...entries);
   $("waitingPlayerCount").textContent = `${entries.length}명`;
   $("btnStart").disabled = mySeat === null || mySeat !== state.hostSeat;
+}
+
+function renderBeerRescue(players, rescue){
+  const panel = $("beerRescue");
+  panel.hidden = !rescue;
+  panel.replaceChildren();
+  if (!rescue) return;
+
+  const title = document.createElement("p");
+  if (mySeat !== rescue.seat) {
+    const player = players.find(p => p.seat === rescue.seat);
+    title.textContent = `${player?.nick ?? "플레이어"} 님의 생존 여부를 확인하는 중입니다.`;
+    panel.append(title);
+    return;
+  }
+
+  const canUseBeer = players.filter(p => p.alive).length > 2;
+  title.textContent = canUseBeer ? `치명타를 받았어요. 맥주 ${rescue.needed}장을 써서 생존할 수 있어요.`
+    : "생존자가 두 명이면 맥주는 효과가 없어요.";
+  panel.append(title);
+  const actions = document.createElement("div");
+  actions.className = "row";
+  const addChoice = (label, use)=>{
+    const button = document.createElement("button");
+    button.type = "button";
+    if (use) button.className = "primary";
+    button.textContent = label;
+    button.onclick = () => socket.emit("damage:beer", { token: rescue.token, use });
+    actions.append(button);
+  };
+  if (canUseBeer) addChoice(`맥주 ${rescue.needed}장 사용`, true);
+  addChoice("맥주 없이 진행", false);
+  panel.append(actions);
 }
 
 function renderLuckyReveal(players, reveal){

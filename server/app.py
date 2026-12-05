@@ -191,6 +191,8 @@ def public_state(code):
         "indiansResponderSeat": next(iter(pending["queue"]), None) if pending.get("kind") == "INDIANS" else None,
         "luckyReveal": {key: pending[key] for key in ("seat", "cards", "reason", "token")}
         if pending.get("kind") == "LUCKY_REVEAL" else None,
+        "beerRescue": {key: pending[key] for key in ("seat", "needed", "token")}
+        if pending.get("kind") == "BEER_RESCUE" else None,
         "generalStore": public_general_store(r),
         "deckCount": len(r.get("deck", [])),
         "topDiscard": r.get("discard", [])[-1] if r.get("discard") else None
@@ -560,6 +562,14 @@ def clear_pending_for_removed_player(r, seat):
     pend = r.get("pending")
     if not pend:
         return
+    if pend["kind"] == "BEER_RESCUE":
+        previous = pend["previous"] or {}
+        if r["status"] != "IN_GAME" or seat == pend["seat"]:
+            r["pending"] = pend["previous"]
+            clear_pending_for_removed_player(r, seat)
+        elif previous.get("kind") in ("INDIANS", "GATLING"):
+            previous["queue"] = [queued for queued in previous["queue"] if queued != seat]
+        return
     if pend["kind"] == "KIT_DRAW":
         if r["status"] != "IN_GAME" or seat == pend["seat"]:
             r["deck"].extend(reversed(pend["cards"]))
@@ -639,11 +649,7 @@ def step_duel(r, responder_sid, card_id=None):
         announce(r["code"], f"{curr['nick']} → BANG! (결투 계속)")
     else:
         # BANG 못 냈다 → 피해1 받고 종료
-        ended = apply_damage(r, curr, 1, source=nxt)
-        r["pending"] = None
-        if not ended:
-            announce(r["code"], f"⚔️ 결투 종료: {curr['nick']} 피해 1")
-        broadcast_state(r["code"])
+        apply_damage(r, curr, 1, source=nxt, resume=lambda ended: finish_damage_response(r, ended))
 
 def set_pending_queue(r, kind, attacker_seat, victims, needs):
     """INDIANS/GATLING: victims는 seat 리스트"""
@@ -719,10 +725,47 @@ def next_alive_left(r, seat):
         i = (i - 1) % n
     return i
 
-def apply_damage(r, target, amount, source=None):
+def apply_damage(r, target, amount, source, resume):
+    needed = amount - target["hp"] + 1
+    if needed > 0 and len(alive_players(r)) > 2 and sum(card["type"] == "BEER" for card in target["hand"]) >= needed:
+        r["pending"] = {
+            "kind": "BEER_RESCUE", "seat": target["seat"], "needed": needed,
+            "token": secrets.token_urlsafe(12), "previous": r.get("pending"),
+            "resume": lambda used: resume(finish_damage(r, target, amount, source, used)),
+        }
+        return broadcast_state(r["code"])
+    return resume(finish_damage(r, target, amount, source, 0))
+
+@socketio.on("damage:beer")
+def on_beer_rescue(data):
+    code, r = get_room_by_sid(request.sid)
+    if not r or r["status"] != "IN_GAME":
+        return
+    pending = r.get("pending") or {}
+    if pending.get("kind") != "BEER_RESCUE" or pending["token"] != data.get("token"):
+        return
+    player = get_player_by_sid(r, request.sid)
+    if not player or not player["alive"] or player["seat"] != pending["seat"]:
+        return
+
+    used = []
+    if data.get("use") is True and len(alive_players(r)) > 2:
+        used = [card for card in player["hand"] if card["type"] == "BEER"][:pending["needed"]]
+        if len(used) != pending["needed"]:
+            used = []
+    r["pending"] = pending["previous"]
+    if used:
+        for card in used:
+            player["hand"].remove(card)
+        discard_cards(r, used)
+        dm_hand(player)
+        announce(code, f"{player['nick']} 님이 맥주 {len(used)}장으로 생존했습니다.")
+    pending["resume"](len(used))
+
+def finish_damage(r, target, amount, source, beers):
     alive_roles_before = [p["role"] for p in r["players"] if p["alive"]]
 
-    target["hp"] -= amount
+    target["hp"] += beers - amount
     announce(r["code"], f"{target['nick']} 피해 {amount}! (HP {target['hp']}/{target['max_hp']})")
 
     if target.get("character") == "BART_CASSIDY" and target["alive"]:
@@ -758,15 +801,14 @@ def apply_damage(r, target, amount, source=None):
                 f"{target['nick']} 엘 그링고 능력 발동! {source['nick']}의 손패 {stolen_count}장 획득"
             )
 
+    if beers:
+        check_suzy(r, target)
     if target["hp"] <= 0:
-        ended = handle_death(r, target, alive_roles_before, killer=source)
-        if ended:
-            broadcast_state(r["code"])
-            return True
+        return handle_death(r, target, alive_roles_before, killer=source)
         
     return False
 
-def resolve_dynamite(r, curr, revealed):
+def resolve_dynamite(r, curr, revealed, resume):
     card = take_board_card(curr, "dynamite", {"type": "DYNAMITE", "name": "다이너마이트"})
     if is_dynamite_explode(revealed):
         discard_cards(r, [card])
@@ -775,8 +817,7 @@ def resolve_dynamite(r, curr, revealed):
             f"💥 다이너마이트 폭발! {curr['nick']} 피해 3 "
             f"({revealed['rank']} {revealed['suit']})"
         )
-        apply_damage(r, curr, 3, source=None)
-        return True
+        return apply_damage(r, curr, 3, source=None, resume=resume)
 
     left_idx = next_alive_left(r, curr["seat"])
     place_board_card(r["players"][left_idx], "dynamite", card)
@@ -795,7 +836,7 @@ def resolve_dynamite(r, curr, revealed):
             f"{r['players'][left_idx]['nick']}에게 넘어갑니다."
         )
 
-    return True
+    return resume(False)
 
 def resolve_jail(r, curr, revealed):
     discard_cards(r, [take_board_card(curr, "jail", {"type": "JAIL", "name": "감옥"})])
@@ -836,13 +877,15 @@ def start_turn(r):
     return start_turn_jail(r, curr)
 
 def finish_turn_dynamite(r, curr, card):
-    resolve_dynamite(r, curr, card)
-    if r["status"] != "IN_GAME":
-        return
-    if not curr["alive"]:
-        r["turn_idx"] = next_turn_index(r)
-        return start_turn(r)
-    return start_turn_jail(r, curr)
+    def resume(ended):
+        if ended:
+            return broadcast_state(r["code"])
+        if not curr["alive"]:
+            r["turn_idx"] = next_turn_index(r)
+            return start_turn(r)
+        return start_turn_jail(r, curr)
+
+    return resolve_dynamite(r, curr, card, resume)
 
 def start_turn_jail(r, curr):
     if curr["board"].get("jail"):
@@ -1350,8 +1393,10 @@ def on_action_play(data):
         used = me["hand"].pop(idx)
         discard_cards(r, [used])
         dm_hand(me)
-        # 회복 (MVP: 1:1 제한은 이후)
-        if me["hp"] < me["max_hp"]:
+        # 회복
+        if len(alive_players(r)) <= 2:
+            announce(code, f"{me['nick']} 맥주 사용 (생존자가 두 명이면 회복 효과 없음).")
+        elif me["hp"] < me["max_hp"]:
             me["hp"] += 1
             announce(code, f"{me['nick']} 맥주! (HP {me['hp']}/{me['max_hp']})")
         else:
@@ -1639,7 +1684,8 @@ def on_player_kick(data):
     socketio.emit("player:kicked", to=target["sid"])
     clear_pending_for_removed_player(r, target["seat"])
 
-    if not ended and r["players"][r["turn_idx"]] is target:
+    if (not ended and r["players"][r["turn_idx"]] is target
+            and (r.get("pending") or {}).get("kind") != "BEER_RESCUE"):
         r["turn_idx"] = next_turn_index(r)
         start_turn(r)
 
@@ -1732,14 +1778,7 @@ def on_action_respond(data):
             broadcast_state(code)
             return
 
-        ended = apply_damage(r, target, 1, source=attacker)
-        if ended:
-            r["pending"] = None
-            return
-
-        r["pending"] = None
-        broadcast_state(code)
-        return
+        return apply_damage(r, target, 1, source=attacker, resume=lambda ended: finish_damage_response(r, ended))
     
     # 2. 결투 응답
     if kind == "DUEL":
@@ -1776,17 +1815,23 @@ def on_action_respond(data):
 
         if defended:
             announce(code, f"{victim['nick']} : {needs} 제출로 방어.")
-        else:
-            ended = apply_damage(r, victim, 1, source=None)
-            if ended:
-                r["pending"] = None
-                return
-            
-        pend["queue"].pop(0)
-        _prompt_next_in_queue(r)
-        return
+            return finish_queue_damage(r, False)
+        return apply_damage(r, victim, 1, source=None, resume=lambda ended: finish_queue_damage(r, ended))
     
     emit("error", {"message": "알 수 없는 응답 상태입니다."})
+
+def finish_damage_response(r, ended):
+    r["pending"] = None
+    if not ended and not r["players"][r["turn_idx"]]["alive"]:
+        r["turn_idx"] = next_turn_index(r)
+        return start_turn(r)
+    broadcast_state(r["code"])
+
+def finish_queue_damage(r, ended):
+    if ended or not r["players"][r["turn_idx"]]["alive"]:
+        return finish_damage_response(r, ended)
+    r["pending"]["queue"].pop(0)
+    _prompt_next_in_queue(r)
 
 @socketio.on("chat:send")
 def on_chat_send(data):
