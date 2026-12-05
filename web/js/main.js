@@ -3,6 +3,8 @@ const socket = io();
 let myCharacter = null;
 let myLatestHand = [];
 let mySeat = null;
+let handReorderMode = false;
+let handMoveSource = null;
 
 function canUseAsBang(card) {
   return card.type === "BANG" ||
@@ -132,6 +134,7 @@ socket.on("disconnect", (r)=>{
 });
 
 socket.on("room:created", ({code, seat, reconnectToken})=>{
+  myLatestHand = [];
   showWaitingScreen();
   mySeat = seat;
   $("currentRoom").innerText = code;
@@ -143,6 +146,7 @@ socket.on("room:created", ({code, seat, reconnectToken})=>{
   notify();
 });
 socket.on("room:joined", ({code, seat, spectator, reconnectToken})=>{
+  myLatestHand = [];
   showWaitingScreen();
   mySeat = seat;
   $("currentRoom").innerText = code;
@@ -167,6 +171,9 @@ socket.on("room:joined", ({code, seat, spectator, reconnectToken})=>{
 socket.on("seat:update", ({seat, reconnectToken})=>{
   mySeat = seat;
   if (reconnectToken) {
+    myLatestHand = [];
+    handReorderMode = false;
+    handMoveSource = null;
     const code = $("currentRoom").innerText.trim() || localStorage.getItem("bang:room");
     if (code && code !== "-") {
       sessionStorage.setItem("bang:reconnectRoom", code);
@@ -283,19 +290,47 @@ socket.on("error", ({message})=>{
 let lastState = { players: [], turnSeat: null };
 const CARD_SUITS = { heart: "♥", diamond: "♦", spade: "♠", club: "♣" };
 
+$("btnReorderHand").onclick = ()=>{
+  handReorderMode = !handReorderMode;
+  handMoveSource = null;
+  renderHand(myLatestHand);
+};
+
+function moveHandCard(cardId, targetId){
+  const from = myLatestHand.findIndex(card => card.id === cardId);
+  const to = myLatestHand.findIndex(card => card.id === targetId);
+  if (from < 0 || to < 0 || from === to) return;
+  const [card] = myLatestHand.splice(from, 1);
+  myLatestHand.splice(to, 0, card);
+  handMoveSource = null;
+  renderHand(myLatestHand);
+}
+
 function renderHand(hand){
-  myLatestHand = hand || [];
+  const incoming = new Map((hand || []).map(card => [card.id, card]));
+  myLatestHand = myLatestHand.flatMap(card => {
+    const updated = incoming.get(card.id);
+    incoming.delete(card.id);
+    return updated ? [updated] : [];
+  }).concat([...incoming.values()]);
+  if (myLatestHand.length < 2) handReorderMode = false;
+  if (!handReorderMode || !myLatestHand.some(card => card.id === handMoveSource)) handMoveSource = null;
+  const reorderButton = $("btnReorderHand");
+  reorderButton.hidden = myLatestHand.length < 2;
+  reorderButton.setAttribute("aria-pressed", String(handReorderMode));
+  reorderButton.textContent = handReorderMode ? "정렬 완료" : "순서 바꾸기";
+  $("handReorderHint").hidden = !handReorderMode;
   const root = $("handArea");
   if(!root) return;
   root.innerHTML = "";
-  if(!hand || !hand.length){
+  if (!myLatestHand.length){
     const empty = document.createElement("div");
     empty.className = "muted";
     empty.textContent = "손패가 없습니다.";
     root.appendChild(empty);
     return;
   }
-  hand.forEach((card)=>{
+  myLatestHand.forEach((card)=>{
     const equipmentKey = card.type === "WEAPON" ? card.weapon?.toLowerCase() : card.type?.toLowerCase();
     const equipment = Object.hasOwn(EQUIPMENT_DETAILS, equipmentKey) ? EQUIPMENT_DETAILS[equipmentKey] : null;
     const [name, effect] = equipment ?? [card.name || card.type, HAND_CARD_EFFECTS[card.type]];
@@ -315,6 +350,7 @@ function renderHand(hand){
     btn.append(label);
     const art = document.createElement("img");
     art.alt = "";
+    art.draggable = false;
     art.onload = () => btn.classList.add("has-art");
     art.src = imageUrl;
     btn.prepend(art);
@@ -327,7 +363,29 @@ function renderHand(hand){
       rank.textContent = cardRank;
       btn.append(rank);
     }
-    btn.onclick = ()=>onPlayCard(card);
+    btn.draggable = myLatestHand.length > 1;
+    btn.ondragstart = event => {
+      event.dataTransfer.setData("application/x-bang-hand-card", card.id);
+      event.dataTransfer.effectAllowed = "move";
+    };
+    item.ondragover = event => {
+      if (!event.dataTransfer.types.includes("application/x-bang-hand-card")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+    };
+    item.ondrop = event => {
+      const source = event.dataTransfer.getData("application/x-bang-hand-card");
+      if (!source) return;
+      event.preventDefault();
+      moveHandCard(source, card.id);
+    };
+    if (handReorderMode) btn.setAttribute("aria-pressed", String(handMoveSource === card.id));
+    btn.onclick = ()=>{
+      if (!handReorderMode) return onPlayCard(card);
+      if (handMoveSource && handMoveSource !== card.id) return moveHandCard(handMoveSource, card.id);
+      handMoveSource = handMoveSource ? null : card.id;
+      renderHand(myLatestHand);
+    };
     const inspect = () => showCardDetails(name, "효과", effect, btn.classList.contains("has-art") ? imageUrl : "", cardRank);
     item.oncontextmenu = event => { event.preventDefault(); inspect(); };
     const info = document.createElement("button");

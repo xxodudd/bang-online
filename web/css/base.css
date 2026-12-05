@@ -159,6 +159,8 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
   display:flex;
   justify-content:space-between;
   align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
   margin-bottom:10px;
 }
 
@@ -186,6 +188,13 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
 .hand-area .pill:hover{ border-color:#8b2a22; background:#fff5db; }
 
 .hand-card{ position:relative; }
+
+.hand-card-play[aria-pressed="true"]{
+  outline:3px solid #8b2a22;
+  outline-offset:2px;
+}
+
+#handReorderHint{ margin:0 0 10px; }
 
 .hand-area .hand-card-play{
   box-sizing:border-box;
