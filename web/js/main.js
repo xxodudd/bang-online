@@ -296,24 +296,48 @@ function renderHand(hand){
     return;
   }
   hand.forEach((card)=>{
+    const equipmentKey = card.type === "WEAPON" ? card.weapon?.toLowerCase() : card.type?.toLowerCase();
+    const equipment = Object.hasOwn(EQUIPMENT_DETAILS, equipmentKey) ? EQUIPMENT_DETAILS[equipmentKey] : null;
+    const [name, effect] = equipment ?? [card.name || card.type, HAND_CARD_EFFECTS[card.type]];
+    const imageUrl = equipment ? `assets/equipment/${equipmentKey}.webp` : `assets/hand/${equipmentKey}.webp`;
+    const item = document.createElement("div");
+    item.className = "hand-card";
     const btn = document.createElement("button");
-    btn.className = "pill";
+    btn.type = "button";
+    btn.className = "pill hand-card-play";
     btn.style.userSelect = "none";
     btn.dataset.cardId = card.id || "";
     btn.dataset.cardType = card.type || "";
     btn.title = card.type || card.name || "CARD";
-    const name = document.createElement("span");
-    name.textContent = card.name || card.type || "CARD";
-    btn.append(name);
-    if (card.rank && Object.hasOwn(CARD_SUITS, card.suit)) {
+    const label = document.createElement("span");
+    label.className = "hand-card-name";
+    label.textContent = name;
+    btn.append(label);
+    const art = document.createElement("img");
+    art.alt = "";
+    art.onload = () => btn.classList.add("has-art");
+    art.src = imageUrl;
+    btn.prepend(art);
+    const cardRank = card.rank && Object.hasOwn(CARD_SUITS, card.suit) ? `${card.rank} ${CARD_SUITS[card.suit]}` : "";
+    btn.setAttribute("aria-label", `${name} ${cardRank}`.trim());
+    if (cardRank) {
       const rank = document.createElement("span");
       rank.className = "card-rank";
       rank.dataset.suit = card.suit;
-      rank.textContent = `${card.rank} ${CARD_SUITS[card.suit]}`;
+      rank.textContent = cardRank;
       btn.append(rank);
     }
     btn.onclick = ()=>onPlayCard(card);
-    root.appendChild(btn);
+    const inspect = () => showCardDetails(name, "효과", effect, btn.classList.contains("has-art") ? imageUrl : "", cardRank);
+    item.oncontextmenu = event => { event.preventDefault(); inspect(); };
+    const info = document.createElement("button");
+    info.type = "button";
+    info.className = "hand-card-info";
+    info.setAttribute("aria-label", `${name} 카드 효과 보기`);
+    info.textContent = "ⓘ";
+    info.onclick = inspect;
+    item.append(btn, info);
+    root.appendChild(item);
   });
 }
 
@@ -497,12 +521,17 @@ function renderHealth(hp, maxHp){
   </span>`;
 }
 
-function showCardDetails(name, label, description, imageUrl){
+function showCardDetails(name, label, description, imageUrl, rank = ""){
   $("cardDetailsName").textContent = name;
   $("cardDetailsLabel").textContent = label;
   $("cardDetailsDescription").textContent = description;
-  $("cardDetailsImage").src = imageUrl;
-  $("cardDetailsImage").alt = `${name} 카드`;
+  $("cardDetailsRank").hidden = !rank;
+  $("cardDetailsRank").textContent = rank;
+  const image = $("cardDetailsImage");
+  image.hidden = !imageUrl;
+  if (imageUrl) image.src = imageUrl;
+  else image.removeAttribute("src");
+  image.alt = `${name} 카드`;
   $("cardDetails").showModal();
 }
 
@@ -517,6 +546,21 @@ const EQUIPMENT_DETAILS = {
   remington: ["레밍턴", "사정거리 3 이내의 플레이어에게 뱅!을 사용할 수 있습니다."],
   carbine: ["카빈", "사정거리 4 이내의 플레이어에게 뱅!을 사용할 수 있습니다."],
   winchester: ["윈체스터", "사정거리 5 이내의 플레이어에게 뱅!을 사용할 수 있습니다."],
+};
+
+const HAND_CARD_EFFECTS = {
+  BANG: "무기 사정거리 안의 상대 한 명을 공격합니다. 상대가 빗나감!으로 막지 못하면 생명력 1을 잃습니다.",
+  MISSED: "뱅!이나 기관총 공격에 응수해 피해를 피합니다.",
+  BEER: "자신의 생명력을 1 회복합니다. 치명타를 받았을 때도 쓸 수 있으며 생존자가 두 명이면 효과가 없습니다.",
+  CATBALOU: "거리와 상관없이 상대 한 명을 골라 무작위 손패 1장이나 앞에 놓인 카드 1장을 버리게 합니다.",
+  DUEL: "상대 한 명과 번갈아 뱅!을 냅니다. 먼저 내지 못한 사람이 생명력 1을 잃습니다.",
+  GATLING: "카드를 낸 사람을 제외한 생존자는 빗나감!으로 막거나 생명력 1을 잃습니다.",
+  INDIANS: "카드를 낸 사람을 제외한 생존자는 뱅!을 내거나 생명력 1을 잃습니다.",
+  PANIC: "거리 1 이내의 상대에게서 무작위 손패 1장이나 앞에 놓인 카드 1장을 가져옵니다.",
+  SALOON: "살아 있는 플레이어 모두 생명력을 1 회복합니다.",
+  STAGECOACH: "카드 더미에서 2장을 뽑습니다.",
+  WELLS_FARGO: "카드 더미에서 3장을 뽑습니다.",
+  GENERAL_STORE: "생존자 수만큼 카드를 공개하고, 사용한 사람부터 차례대로 한 장씩 고릅니다.",
 };
 
 function equipmentSlots(board){
@@ -898,7 +942,7 @@ function renderPiles(state){
 
 function animateDraw(pile, cardId){
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const handCard = [...$("handArea").children].find(card => card.dataset.cardId === cardId);
+  const handCard = [...$("handArea").querySelectorAll(".hand-card-play")].find(card => card.dataset.cardId === cardId);
   if (!handCard) return;
 
   const from = pile.getBoundingClientRect();

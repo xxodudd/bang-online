@@ -185,6 +185,51 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
 
 .hand-area .pill:hover{ border-color:#8b2a22; background:#fff5db; }
 
+.hand-card{ position:relative; }
+
+.hand-area .hand-card-play{
+  box-sizing:border-box;
+  position:relative;
+  width:84px;
+  min-height:116px;
+  padding:7px;
+  overflow:hidden;
+}
+
+.hand-card-play img{ display:none; }
+
+.hand-card-play.has-art img{
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:contain;
+}
+
+.hand-card-name,
+.hand-card-play .card-rank{ position:relative; }
+.hand-card-play.has-art .hand-card-name{ visibility:hidden; }
+
+.hand-card-play.has-art .card-rank{
+  padding:1px 4px;
+  border-radius:3px;
+  background:#fff9e9;
+}
+
+.hand-card-info{
+  position:absolute;
+  right:4px;
+  bottom:5px;
+  min-width:25px;
+  min-height:25px;
+  padding:0;
+  border-radius:50%;
+  background:#fff9e9;
+  color:#6c3927;
+  font-weight:700;
+}
+
 .hand-area .kit-draw-card[aria-pressed="true"]{
   outline:2px solid #8b2a22;
   outline-offset:1px;
@@ -277,6 +322,8 @@ input, .pill { padding:8px 10px; border-radius:10px; border:1px solid var(--bord
   height:min(46vh, 320px);
   object-fit:contain;
 }
+
+.card-details-image[hidden]{ display:none; }
 
 .table-wrapper{
   position:relative;
